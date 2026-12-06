@@ -1,0 +1,4 @@
+openai-whisper
+moviepy==1.0.3
+gradio
+imageio-ffmpeg
