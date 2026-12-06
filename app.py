@@ -1,5 +1,9 @@
 import os
-import traceback
+import PIL.Image
+# PIL.Image.ANTIALIAS एरर को हमेशा के लिए फिक्स करने के लिए
+if not hasattr(PIL.Image, 'ANTIALIAS'):
+    PIL.Image.ANTIALIAS = PIL.Image.LANCZOS
+
 import gradio as gr
 from moviepy.editor import VideoFileClip, concatenate_videoclips
 
@@ -12,11 +16,10 @@ def create_fast_clips(video_files):
     
     try:
         for video_path in video_files:
-            # फाइल का सही पाथ निकालना
             path = video_path.name if hasattr(video_path, 'name') else video_path
             video = VideoFileClip(path)
             
-            # 512MB RAM बचाने के लिए वीडियो को 480p पर सेट करना (ताकि सर्वर क्रैश न हो)
+            # 512MB RAM बचाने के लिए वीडियो को 480p पर सेट करना
             if video.h > 480:
                 video = video.resize(height=480)
             loaded_videos.append(video)
@@ -63,3 +66,4 @@ app = gr.Interface(
 )
 
 app.launch(server_name="0.0.0.0", server_port=port)
+        
