@@ -1,6 +1,5 @@
 import os
 import PIL.Image
-# PIL.Image.ANTIALIAS एरर को हमेशा के लिए फिक्स करने के लिए
 if not hasattr(PIL.Image, 'ANTIALIAS'):
     PIL.Image.ANTIALIAS = PIL.Image.LANCZOS
 
@@ -9,17 +8,21 @@ from moviepy.editor import VideoFileClip, concatenate_videoclips
 
 def create_fast_clips(video_files):
     if not video_files:
-        return None, "❌ कृपया पहले वीडियो अपलोड करें!"
+        return None, "❌ कृपया पहले अपनी गैलरी से नए वीडियो चुनें!"
     
     all_selected_clips = []
     loaded_videos = []
     
     try:
         for video_path in video_files:
-            path = video_path.name if hasattr(video_path, 'name') else video_path
+            path = video_path.name if hasattr(video_path, 'name') else str(video_path)
+            
+            # चेक करें कि फाइल सर्वर पर मौजूद है या नहीं
+            if not os.path.exists(path):
+                return None, "⚠️ पुरानी फाइल सर्वर से हट गई है। कृपया 'Clear' दबाकर गैलरी से वीडियो दोबारा चुनें।"
+                
             video = VideoFileClip(path)
             
-            # 512MB RAM बचाने के लिए वीडियो को 480p पर सेट करना
             if video.h > 480:
                 video = video.resize(height=480)
             loaded_videos.append(video)
@@ -42,7 +45,7 @@ def create_fast_clips(video_files):
         for v in loaded_videos:
             v.close()
             
-        return output_path, "✅ बधाई हो! आपका नया वीडियो तैयार है!"
+        return output_path, "✅ बधाई हो! आपका नया वीडियो तैयार है! ऊपर डाउनलोड (⬇️) बटन से सेव करें।"
         
     except Exception as e:
         for v in loaded_videos:
