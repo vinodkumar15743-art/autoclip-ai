@@ -106,7 +106,6 @@ def create_styled_frame(raw_img_path, badge_text, headline, subtext, watermark, 
     draw.text((pad + 35, h - pad - 55), wm_text.upper(), fill=accent_col, font=font_badge)
     bg.save(out_img)
 
-# STEP 1: Generate Editable Script First
 def generate_script_preview(prompt, language, scene_count, api_key_input):
     api_key = api_key_input.strip() if api_key_input.strip() else GEMINI_API_KEY
     if not api_key:
@@ -128,19 +127,17 @@ def generate_script_preview(prompt, language, scene_count, api_key_input):
         """
         raw_text = call_gemini(sys_prompt, api_key)
         if "```json" in raw_text:
-            raw_text = raw_text.split("```json")[1].split("```").strip()
+            raw_text = raw_text.split("```json")[1].split("```")[0].strip()
         elif "```" in raw_text:
-            raw_text = raw_text.split("```").split("```")[0].strip()
-        # Validate JSON
+            raw_text = raw_text.split("```")[1].split("```")[0].strip()
         parsed = json.loads(raw_text)
-        return json.dumps(parsed, indent=2, ensure_ascii=False), "✅ Script taiyar hai! Aap niche script mein badlav bhi kar sakte hain, phir 'Render Video' dabayein."
+        return json.dumps(parsed, indent=2, ensure_ascii=False), "✅ Script taiyar hai! Ab 'Step 2: Create Final Video' dabayein."
     except Exception as e:
         return "", f"❌ Error: {str(e)}"
 
-# STEP 2: Render Final Video from Script
 def render_video_from_script(script_json, language, video_format, theme, watermark, voice_speed):
     if not script_json.strip():
-        return None, "❌ Pehle '1. Generate Script' button dabakar script banayein!"
+        return None, "❌ Pehle 'Step 1: Generate & Preview Script' dabayein!"
 
     job_id = str(uuid.uuid4())[:6]
     work_dir = f"/tmp/pro_{job_id}"
@@ -157,7 +154,6 @@ def render_video_from_script(script_json, language, video_format, theme, waterma
             tts = gTTS(text=sc["narration"], lang=lang_code, slow=(voice_speed == "Slow"))
             tts.save(audio_path)
 
-            # Speed adjustment if Fast selected
             final_audio = audio_path
             if voice_speed == "Fast (1.2x)":
                 final_audio = os.path.join(work_dir, f"aud_fast_{idx}.mp3")
@@ -204,7 +200,6 @@ def render_video_from_script(script_json, language, video_format, theme, waterma
     except Exception as e:
         return None, f"❌ Error: {str(e)}"
 
-# TAB 2: Video Clipper & Merger
 def merge_uploaded_videos(v1, v2, v3, clip_sec, video_format):
     files = [v for v in [v1, v2, v3] if v is not None]
     if not files:
@@ -229,3 +224,9 @@ def merge_uploaded_videos(v1, v2, v3, clip_sec, video_format):
                 f.write(f"file '{c}'\n")
         merged = f"/tmp/merged_{job_id}.mp4"
         subprocess.run([FFMPEG_EXE, "-y", "-f", "concat", "-safe", "0", "-i", list_f, "-c", "copy", merged], check=True)
+        return merged, "✅ Videos successfully clipped & merged!"
+    except Exception as e:
+        return None, f"❌ Error: {str(e)}"
+
+def generate_seo(topic, api_key_input):
+    api_key = api_key_input.strip() if api_key_input.strip() else GEMINI_API_KEY
