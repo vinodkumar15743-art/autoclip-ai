@@ -52,7 +52,7 @@ def create_video_from_prompt(prompt, language, video_format, api_key_input):
         """
         
         response = client.models.generate_content(
-            model="gemini-2.5-flash",
+            model="gemini-3.5-flash-lite",
             contents=sys_prompt,
         )
         
