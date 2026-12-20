@@ -57,9 +57,9 @@ def create_video_from_prompt(prompt, language, video_format, api_key_input):
         
         raw_text = response.text.strip()
         if "```json" in raw_text:
-            raw_text = raw_text.split("```json")[1].split("```")[0].strip()
+            raw_text = raw_text.split("```json")[1].split("```").strip()
         elif "```" in raw_text:
-            raw_text = raw_text.split("```")[1].split("```")[0].strip()
+            raw_text = raw_text.split("```").split("```")[0].strip()
             
         scenes = json.loads(raw_text)
         lang_code = "hi" if "Hindi" in language else "en"
@@ -69,14 +69,15 @@ def create_video_from_prompt(prompt, language, video_format, api_key_input):
 
         for idx, scene in enumerate(scenes):
             narration = scene["narration"]
-            img_prompt = urllib.parse.quote(scene["image_prompt"] + ", cinematic, 4k, high quality")
+            img_prompt = urllib.parse.quote(scene["image_prompt"] + ", cinematic, 4k")
             
             audio_path = os.path.join(work_dir, f"audio_{idx}.mp3")
             generate_voice(narration, lang_code, audio_path)
             dur = get_audio_duration(audio_path) + 0.4
 
-            img_url = f"https://pollinations.ai{img_prompt}?width={w}&height={h}&nologo=true"
-
+            base_url = "https://pollinations.ai" + "/prompt/"
+            img_url = f"{base_url}{img_prompt}?width={w}&height={h}&nologo=true"
+            
             img_path = os.path.join(work_dir, f"img_{idx}.jpg")
             img_data = requests.get(img_url, timeout=30).content
             with open(img_path, "wb") as f:
