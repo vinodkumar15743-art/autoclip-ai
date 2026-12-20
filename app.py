@@ -1,10 +1,4 @@
-import os
-import json
-import uuid
-import textwrap
-import subprocess
-import urllib.parse
-import requests
+import os, json, uuid, textwrap, subprocess, urllib.parse, requests
 from gtts import gTTS
 from PIL import Image, ImageDraw, ImageFont, ImageEnhance, ImageFilter
 import gradio as gr
@@ -16,9 +10,7 @@ GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "")
 
 def call_gemini(prompt_text, api_key):
     client = genai.Client(api_key=api_key)
-    models = ["gemini-3.5-flash-lite", "gemini-2.5-flash-lite", "gemini-3-flash-preview"]
-    last_err = None
-    for m in models:
+    for m in ["gemini-3.5-flash-lite", "gemini-2.5-flash-lite", "gemini-3-flash-preview"]:
         try:
             res = client.models.generate_content(model=m, contents=prompt_text)
             if res and res.text:
@@ -27,140 +19,99 @@ def call_gemini(prompt_text, api_key):
             last_err = e
     raise last_err
 
-def get_audio_duration(audio_path):
-    cmd = [FFMPEG_EXE, "-i", audio_path]
-    res = subprocess.run(cmd, stderr=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+def get_audio_dur(path):
+    res = subprocess.run([FFMPEG_EXE, "-i", path], stderr=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
     for line in res.stderr.splitlines():
         if "Duration:" in line:
-            t = line.split("Duration:")[1].split(",")[0].strip()
-            h, m, s = t.split(":")
+            h, m, s = line.split("Duration:")[1].split(",")[0].strip().split(":")
             return float(h)*3600 + float(m)*60 + float(s)
     return 4.0
 
-def fetch_topic_image(keyword, out_path):
+def fetch_img(kw, out_p):
     try:
-        q = urllib.parse.quote(keyword)
-        url = f"https://wikipedia.org{q}&gsrnamespace=6&gsrlimit=3&prop=imageinfo&iiprop=url&format=json"
-        headers = {"User-Agent": "AutoVideoStudio/1.0"}
-        r = requests.get(url, headers=headers, timeout=8).json()
+        u = f"https://wikipedia.org{urllib.parse.quote(kw)}&gsrnamespace=6&gsrlimit=3&prop=imageinfo&iiprop=url&format=json"
+        r = requests.get(u, headers={"User-Agent": "StudioApp/1.0"}, timeout=8).json()
         for p in r.get("query", {}).get("pages", {}).values():
-            img_u = p.get("imageinfo", [{}])[0].get("url", "")
-            if img_u.lower().endswith((".jpg", ".jpeg", ".png")):
-                data = requests.get(img_u, headers=headers, timeout=10).content
-                with open(out_path, "wb") as f:
-                    f.write(data)
+            iu = p.get("imageinfo", [{}])[0].get("url", "")
+            if iu.lower().endswith((".jpg", ".jpeg", ".png")):
+                with open(out_p, "wb") as f:
+                    f.write(requests.get(iu, headers={"User-Agent": "StudioApp/1.0"}, timeout=10).content)
                 return True
     except:
         pass
     return False
 
-def create_styled_frame(raw_img, badge, headline, subtext, watermark, theme, w, h, out_img):
+def make_frame(raw_img, badge, head, sub, wm, theme, w, h, out_img):
     themes = {
         "Royal Blue": ((15, 32, 75), (255, 215, 0), (255, 255, 255)),
         "Clean Light": ((245, 247, 250), (37, 99, 235), (15, 23, 42)),
         "Midnight Tech": ((18, 20, 28), (56, 189, 248), (255, 255, 255)),
         "Emerald Pro": ((12, 48, 38), (52, 211, 153), (255, 255, 255)),
     }
-    bg_col, accent_col, text_col = themes.get(theme, themes["Royal Blue"])
-
+    bg_c, acc_c, txt_c = themes.get(theme, themes["Royal Blue"])
     if raw_img and os.path.exists(raw_img) and theme != "Clean Light":
         try:
-            bg = Image.open(raw_img).convert("RGB").resize((w, h), Image.Resampling.LANCZOS)
-            bg = bg.filter(ImageFilter.GaussianBlur(radius=2))
-            bg = ImageEnhance.Brightness(bg).enhance(0.40)
+            bg = ImageEnhance.Brightness(Image.open(raw_img).convert("RGB").resize((w, h)).filter(ImageFilter.GaussianBlur(2))).enhance(0.4)
         except:
-            bg = Image.new("RGB", (w, h), color=bg_col)
+            bg = Image.new("RGB", (w, h), bg_c)
     else:
-        bg = Image.new("RGB", (w, h), color=bg_col)
-
+        bg = Image.new("RGB", (w, h), bg_c)
     draw = ImageDraw.Draw(bg)
-    pad = 45
-    draw.rounded_rectangle([pad, pad, w - pad, h - pad], radius=26, outline=accent_col, width=5)
-
-    try:
-        f_badge = ImageFont.load_default(size=30)
-        f_head = ImageFont.load_default(size=58 if w < h else 64)
-        f_sub = ImageFont.load_default(size=34 if w < h else 38)
-    except:
-        f_badge = f_head = f_sub = ImageFont.load_default()
-
-    draw.text((pad + 35, pad + 35), badge.upper(), fill=accent_col, font=f_badge)
-
+    draw.rounded_rectangle([40, 40, w - 40, h - 40], radius=24, outline=acc_c, width=5)
+    fb, fh, fs = ImageFont.load_default(size=28), ImageFont.load_default(size=54), ImageFont.load_default(size=32)
+    draw.text((75, 75), badge.upper(), fill=acc_c, font=fb)
     y = int(h * 0.35)
-    for line in textwrap.wrap(headline.upper(), width=18 if w < h else 32):
-        draw.text((pad + 35, y), line, fill=text_col, font=f_head)
-        y += 72
-
-    y += 25
-    sub_col = (71, 85, 105) if theme == "Clean Light" else (210, 215, 225)
-    for line in textwrap.wrap(subtext, width=28 if w < h else 48):
-        draw.text((pad + 35, y), line, fill=sub_col, font=f_sub)
-        y += 46
-
-    wm = watermark.strip() if watermark.strip() else "AUTO VIDEO STUDIO"
-    draw.text((pad + 35, h - pad - 55), wm.upper(), fill=accent_col, font=f_badge)
+    for line in textwrap.wrap(head.upper(), width=18 if w < h else 32):
+        draw.text((75, y), line, fill=txt_c, font=fh)
+        y += 68
+    y += 20
+    scol = (71, 85, 105) if theme == "Clean Light" else (210, 215, 225)
+    for line in textwrap.wrap(sub, width=28 if w < h else 48):
+        draw.text((75, y), line, fill=scol, font=fs)
+        y += 44
+    draw.text((75, h - 95), (wm.strip() or "AUTO VIDEO STUDIO").upper(), fill=acc_c, font=fb)
     bg.save(out_img)
 
-def generate_script(prompt, language, scenes_count, api_key_in):
-    key = api_key_in.strip() if api_key_in.strip() else GEMINI_API_KEY
+def ai_video_gen(prompt, lang, fmt, scenes_n, theme, wm, speed, key_in):
+    key = key_in.strip() or GEMINI_API_KEY
     if not key or not prompt.strip():
-        return "", "❌ Topic aur Gemini API Key dalein!"
-    try:
-        lang_str = "Hindi (Devanagari script)" if "Hindi" in language else "English"
-        n = int(scenes_count)
-        sp = f"""Create a {n}-scene YouTube video script on: '{prompt}'.
-Return ONLY a valid JSON array of {n} objects with keys:
-"badge" (e.g. "01 / HOOK"), "headline" (3-5 words English), "subtext" (6-10 words), "narration" (12-16 words in {lang_str}), "search_keyword" (2 English words)."""
-        raw = call_gemini(sp, key)
-        if "```json" in raw:
-            raw = raw.split("```json")[1].split("```")[0].strip()
-        elif "```" in raw:
-            raw = raw.split("```")[1].split("```")[0].strip()
-        parsed = json.loads(raw)
-        return json.dumps(parsed, indent=2, ensure_ascii=False), "✅ Script taiyar hai! Ab 'Create Final Video' dabayein."
-    except Exception as e:
-        return "", f"❌ Error: {str(e)}"
-
-def create_video(script_json, language, fmt, theme, watermark, speed):
-    if not script_json.strip():
-        return None, "❌ Pehle 'Generate Script' button dabayein!"
+        return None, "❌ Topic aur Gemini API Key dalein!"
     jid = str(uuid.uuid4())[:6]
     wdir = f"/tmp/v_{jid}"
     os.makedirs(wdir, exist_ok=True)
     try:
-        scenes = json.loads(script_json)
-        lcode = "hi" if "Hindi" in language else "en"
+        lstr = "Hindi (Devanagari script)" if "Hindi" in lang else "English"
+        sp = f"Create a {int(scenes_n)}-scene YouTube script on '{prompt}'. Return ONLY valid JSON array with keys: badge, headline (3-5 English words), subtext (6-10 words), narration (12-16 words in {lstr}), search_keyword (2 English words)."
+        raw = call_gemini(sp, key)
+        if "```" in raw:
+            raw = raw.split("```")[1].replace("json", "", 1).strip()
+        scenes = json.loads(raw)
         w, h = (720, 1280) if "9:16" in fmt else (1280, 720)
         clips = []
         for i, sc in enumerate(scenes):
             aud = os.path.join(wdir, f"a_{i}.mp3")
-            gTTS(text=sc["narration"], lang=lcode, slow=(speed == "Slow")).save(aud)
-            faud = aud
+            gTTS(text=sc["narration"], lang="hi" if "Hindi" in lang else "en", slow=(speed == "Slow")).save(aud)
+            faud = os.path.join(wdir, f"af_{i}.mp3") if speed == "Fast (1.2x)" else aud
             if speed == "Fast (1.2x)":
-                faud = os.path.join(wdir, f"af_{i}.mp3")
                 subprocess.run([FFMPEG_EXE, "-y", "-i", aud, "-filter:a", "atempo=1.2", faud], check=True)
-            dur = get_audio_duration(faud) + 0.35
-            rimg = os.path.join(wdir, f"r_{i}.jpg")
-            ok = fetch_topic_image(sc.get("search_keyword", "technology"), rimg)
-            fimg = os.path.join(wdir, f"f_{i}.jpg")
-            create_styled_frame(rimg if ok else None, sc.get("badge", f"0{i+1}"), sc.get("headline", ""), sc.get("subtext", ""), watermark, theme, w, h, fimg)
-            cpath = os.path.join(wdir, f"c_{i}.mp4")
-            frs = int(dur * 24)
-            zf = f"zoompan=z='min(zoom+0.0012,1.10)':d={frs}:x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':s={w}x{h}:fps=24"
+            dur = get_audio_dur(faud) + 0.35
+            rimg, fimg, cpath = os.path.join(wdir, f"r_{i}.jpg"), os.path.join(wdir, f"f_{i}.jpg"), os.path.join(wdir, f"c_{i}.mp4")
+            ok = fetch_img(sc.get("search_keyword", "technology"), rimg)
+            make_frame(rimg if ok else None, sc.get("badge", f"0{i+1}"), sc.get("headline", ""), sc.get("subtext", ""), wm, theme, w, h, fimg)
+            zf = f"zoompan=z='min(zoom+0.0012,1.10)':d={int(dur*24)}:x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':s={w}x{h}:fps=24"
             subprocess.run([FFMPEG_EXE, "-y", "-loop", "1", "-i", fimg, "-i", faud, "-vf", zf, "-c:v", "libx264", "-t", str(dur), "-pix_fmt", "yuv420p", "-preset", "ultrafast", "-c:a", "aac", "-b:a", "128k", "-shortest", cpath], check=True)
             clips.append(cpath)
         lf = os.path.join(wdir, "list.txt")
         with open(lf, "w") as f:
-            for c in clips:
-                f.write(f"file '{c}'\n")
+            f.writelines([f"file '{c}'\n" for c in clips])
         out = f"/tmp/final_{jid}.mp4"
         subprocess.run([FFMPEG_EXE, "-y", "-f", "concat", "-safe", "0", "-i", lf, "-c", "copy", out], check=True)
-        return out, "✅ Video taiyar hai! Download karein."
+        return out, "✅ Pro Video taiyar hai! Download karein."
     except Exception as e:
         return None, f"❌ Error: {str(e)}"
 
-def merge_clips(v1, v2, v3, sec, fmt):
-    files = [v for v in [v1, v2, v3] if v is not None]
+def clip_merge(v1, v2, v3, sec, fmt):
+    files = [v for v in [v1, v2, v3] if v]
     if not files:
         return None, "❌ Kam se kam ek video upload karein!"
     jid = str(uuid.uuid4())[:6]
@@ -175,16 +126,15 @@ def merge_clips(v1, v2, v3, sec, fmt):
             clips.append(oc)
         lf = os.path.join(wdir, "list.txt")
         with open(lf, "w") as f:
-            for c in clips:
-                f.write(f"file '{c}'\n")
+            f.writelines([f"file '{c}'\n" for c in clips])
         out = f"/tmp/merged_{jid}.mp4"
         subprocess.run([FFMPEG_EXE, "-y", "-f", "concat", "-safe", "0", "-i", lf, "-c", "copy", out], check=True)
         return out, "✅ Videos merge ho gaye!"
     except Exception as e:
         return None, f"❌ Error: {str(e)}"
 
-def make_seo(topic, api_key_in):
-    key = api_key_in.strip() if api_key_in.strip() else GEMINI_API_KEY
+def seo_gen(topic, key_in):
+    key = key_in.strip() or GEMINI_API_KEY
     if not key or not topic.strip():
         return "❌ Topic aur API Key dalein!"
     try:
@@ -192,25 +142,9 @@ def make_seo(topic, api_key_in):
     except Exception as e:
         return f"❌ Error: {str(e)}"
 
-tab1 = gr.Interface(
-    fn=lambda p, l, f, s, t, w, sp, k: render_video(generate_script(p, l, s, k)[0], l, f, t, w, sp),
-    inputs=[
-        gr.Textbox(label="Video Topic / Prompt", lines=2, placeholder="Jaise: Gaming PC mein NVMe SSD lagane ke 3 bade fayde..."),
-        gr.Radio(["Hindi", "English"], value="Hindi", label="Language"),
-        gr.Radio(["9:16 (Shorts)", "16:9 (YouTube)"], value="9:16 (Shorts)", label="Size"),
-        gr.Dropdown(["3", "4", "5"], value="4", label="Scenes"),
-        gr.Dropdown(["Royal Blue", "Clean Light", "Midnight Tech", "Emerald Pro"], value="Royal Blue", label="Theme"),
-        gr.Textbox(label="Channel Watermark", placeholder="e.g. VINOD IT SOLUTION"),
-        gr.Radio(["Normal", "Fast (1.2x)", "Slow"], value="Normal", label="Voice Speed"),
-        gr.Textbox(label="Gemini API Key (Optional if set in Render)", type="password", value=GEMINI_API_KEY)
-    ],
-    outputs=[gr.Video(label="Generated Video"), gr.Textbox(label="Status")],
-    title="AI Prompt-to-Video"
-)
+t1 = gr.Interface(ai_video_gen, [gr.Textbox(label="Topic / Prompt", lines=2), gr.Radio(["Hindi", "English"], value="Hindi", label="Language"), gr.Radio(["9:16 (Shorts)", "16:9 (YouTube)"], value="9:16 (Shorts)", label="Size"), gr.Dropdown(["3", "4", "5"], value="4", label="Scenes"), gr.Dropdown(["Royal Blue", "Clean Light", "Midnight Tech", "Emerald Pro"], value="Royal Blue", label="Theme"), gr.Textbox(label="Channel Watermark"), gr.Radio(["Normal", "Fast (1.2x)", "Slow"], value="Normal", label="Voice Speed"), gr.Textbox(label="Gemini API Key", type="password", value=GEMINI_API_KEY)], [gr.Video(label="Generated Video"), gr.Textbox(label="Status")])
+t2 = gr.Interface(clip_merge, [gr.Video(label="Video 1"), gr.Video(label="Video 2"), gr.Video(label="Video 3"), gr.Slider(3, 30, value=10, step=1, label="Seconds"), gr.Radio(["9:16 (Shorts)", "16:9 (YouTube)"], value="9:16 (Shorts)", label="Format")], [gr.Video(label="Merged Video"), gr.Textbox(label="Status")])
+t3 = gr.Interface(seo_gen, [gr.Textbox(label="YouTube Topic"), gr.Textbox(label="Gemini API Key", type="password", value=GEMINI_API_KEY)], [gr.Textbox(label="Titles, Description & Tags", lines=10)])
 
-tab2 = gr.Interface(
-    fn=merge_clips,
-    inputs=[
-        gr.Video(label="Video 1"),
-        gr.Video(label="Video 2"),
-        gr.Video(label="Video 3"),
+demo = gr.TabbedInterface([t1, t2, t3], ["✨ AI Video Creator", "✂️ Video Clipper", "📈 YouTube SEO"], title="🎬 AutoClip AI — All-in-One Studio", theme=gr.themes.Soft())
+demo.queue(default_concurrency_limit=1).launch(server_name="0.0.0.0", server_port=int(os.environ.get("PORT", 7860)))
