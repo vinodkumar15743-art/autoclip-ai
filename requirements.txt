@@ -1,5 +1,2 @@
 gradio
-imageio-ffmpeg
-google-genai
-gTTS
-huggingface_hub
+gradio_client
