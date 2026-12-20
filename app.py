@@ -1,22 +1,37 @@
 import os
+import time
 import gradio as gr
 from gradio_client import Client
 
 GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "")
 
-def generate_via_colab(colab_url, prompt, lang, fmt, gemini_key):
+def generate_via_colab(colab_url, prompt, lang, fmt, gemini_key, progress=gr.Progress()):
     url = colab_url.strip()
     g_key = gemini_key.strip() or GEMINI_API_KEY
     if not url:
         return None, "❌ Pehle Google Colab se mila 'https://....gradio.live' link yahan paste karein!"
     if not prompt.strip():
         return None, "❌ Video ka topic ya prompt likhein!"
+    
     try:
+        progress(0.02, desc="2% - Google Colab GPU Server se connect ho raha hai...")
         client = Client(url)
-        res = client.predict(prompt, lang, fmt, g_key, fn_index=0)
+        job = client.submit(prompt, lang, fmt, g_key, fn_index=0)
+        
+        pct = 5
+        while not job.done():
+            time.sleep(3)
+            if pct < 94:
+                pct += 2
+            stage = "Script & Voiceover" if pct < 25 else ("HD Scenes Rendering (GPU)" if pct < 85 else "Final Video Merging")
+            progress(pct / 100.0, desc=f"{pct}% - {stage} chal raha hai...")
+            
+        res = job.result()
         result_video, status_msg = res[0], res[1]
         if isinstance(result_video, dict):
             result_video = result_video.get("video") or result_video.get("path")
+            
+        progress(1.0, desc="100% - Complete!")
         return result_video, status_msg
     except Exception as e:
         return None, f"❌ Colab Connection Error: {str(e)}"
