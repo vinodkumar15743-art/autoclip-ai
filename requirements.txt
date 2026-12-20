@@ -1,6 +1,6 @@
 gradio
 imageio-ffmpeg
 google-genai
-edge-tts
+gTTS
 Pillow
 requests
