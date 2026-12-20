@@ -53,7 +53,7 @@ Return ONLY valid JSON array of 3 objects with keys:
 - "narration": short spoken line in {lstr} (8-12 words)
 - "video_prompt": detailed realistic 4k camera shot description in English (e.g., 'Close up of technician hands installing CPU on gaming motherboard, RGB lighting, cinematic')"""
 
-        res = g_client.models.generate_content(model="gemini-2.5-flash-lite", contents=sys_p)
+        res = g_client.models.generate_content(model="gemini-3.5-flash-lite", contents=sys_p)
         raw = res.text.strip()
         if "```" in raw:
             raw = raw.split("```")[1].replace("json", "", 1).strip()
