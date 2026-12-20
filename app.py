@@ -30,7 +30,8 @@ def get_audio_duration(audio_path):
 
 def fetch_topic_image(keyword, out_path):
     try:
-        search_url = f"https://wikipedia.org{urllib.parse.quote(keyword)}&gsrnamespace=6&gsrlimit=3&prop=imageinfo&iiprop=url&format=json"
+        base_wiki = "https://wikipedia.org"
+        search_url = f"{base_wiki}{urllib.parse.quote(keyword)}&gsrnamespace=6&gsrlimit=3&prop=imageinfo&iiprop=url&format=json"
         headers = {"User-Agent": "AutoVideoStudio/1.0"}
         r = requests.get(search_url, headers=headers, timeout=8).json()
         pages = r.get("query", {}).get("pages", {})
@@ -46,7 +47,6 @@ def fetch_topic_image(keyword, out_path):
     return False
 
 def create_cinematic_frame(raw_img_path, badge_text, headline, subtext, w, h, out_img):
-    # Base background (Real image with dark cinematic overlay OR deep studio gradient)
     if raw_img_path and os.path.exists(raw_img_path):
         try:
             bg = Image.open(raw_img_path).convert("RGB")
@@ -59,12 +59,9 @@ def create_cinematic_frame(raw_img_path, badge_text, headline, subtext, w, h, ou
         bg = Image.new("RGB", (w, h), color=(14, 16, 24))
 
     draw = ImageDraw.Draw(bg)
-
-    # Subtle studio frame border
     pad = 45
     draw.rounded_rectangle([pad, pad, w - pad, h - pad], radius=28, outline=(65, 70, 85), width=3)
 
-    # Fonts
     try:
         font_badge = ImageFont.load_default(size=28)
         font_head = ImageFont.load_default(size=58 if w < h else 64)
@@ -72,10 +69,8 @@ def create_cinematic_frame(raw_img_path, badge_text, headline, subtext, w, h, ou
     except:
         font_badge = font_head = font_sub = ImageFont.load_default()
 
-    # Top Badge (e.g. "01 / INSIGHT")
     draw.text((pad + 35, pad + 35), badge_text.upper(), fill=(160, 170, 190), font=font_badge)
 
-    # Center Bold Headline (Higgsfield style uppercase bold look)
     wrap_w = 18 if w < h else 32
     head_lines = textwrap.wrap(headline.upper(), width=wrap_w)
     sub_lines = textwrap.wrap(subtext, width=28 if w < h else 48)
@@ -90,7 +85,6 @@ def create_cinematic_frame(raw_img_path, badge_text, headline, subtext, w, h, ou
         draw.text((pad + 35, y_pos), line, fill=(185, 190, 205), font=font_sub)
         y_pos += 46
 
-    # Bottom Watermark
     draw.text((pad + 35, h - pad - 55), "AI CREATIVE STUDIO", fill=(110, 115, 130), font=font_badge)
     bg.save(out_img)
 
@@ -117,7 +111,7 @@ def create_pro_video(prompt, language, video_format, scene_count, api_key_input)
         - "headline": punchy 3-5 word English title for screen
         - "subtext": short 6-10 word English/Hinglish subtitle summary
         - "narration": engaging spoken voiceover in {lang_instruction} (12-16 words)
-        - "search_keyword": 2-word English noun to find a real background photo (e.g. "computer hardware", "gaming setup", "microchip")
+        - "search_keyword": 2-word English noun to find a real background photo
         """
 
         models_to_try = ["gemini-3.5-flash-lite", "gemini-2.5-flash-lite", "gemini-3-flash-preview"]
@@ -136,9 +130,9 @@ def create_pro_video(prompt, language, video_format, scene_count, api_key_input)
 
         raw_text = response.text.strip()
         if "```json" in raw_text:
-            raw_text = raw_text.split("```json")[1].split("```").strip()
+            raw_text = raw_text.split("```json")[1].split("```")[0].strip()
         elif "```" in raw_text:
-            raw_text = raw_text.split("```").split("```")[0].strip()
+            raw_text = raw_text.split("```")[1].split("```")[0].strip()
 
         scenes = json.loads(raw_text)
         lang_code = "hi" if "Hindi" in language else "en"
@@ -163,7 +157,6 @@ def create_pro_video(prompt, language, video_format, scene_count, api_key_input)
             )
 
             clip_path = os.path.join(work_dir, f"clip_{idx}.mp4")
-            # Smooth slow zoom motion + ultra fast low-RAM encoding
             frames = int(dur * 24)
             zoom_filter = f"zoompan=z='min(zoom+0.0012,1.12)':d={frames}:x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':s={w}x{h}:fps=24"
 
@@ -194,38 +187,41 @@ def create_pro_video(prompt, language, video_format, scene_count, api_key_input)
     except Exception as e:
         return None, f"❌ Error: {str(e)}"
 
-# Higgsfield.ai Inspired Pure Dark Enterprise Theme
 custom_css = """
-body, .gradio-container { background-color: #09090B !important; color: #FFFFFF !important; font-family: 'Inter', sans-serif; }
+body, .gradio-container { background-color: #09090B !important; color: #FFFFFF !important; }
 .block, .panel { background-color: #141417 !important; border: 1px solid #27272A !important; border-radius: 16px !important; }
 textarea, input { background-color: #1C1C21 !important; color: #FFFFFF !important; border: 1px solid #2E2E34 !important; border-radius: 10px !important; }
 button.primary { background: #FFFFFF !important; color: #09090B !important; font-weight: 700 !important; border-radius: 10px !important; font-size: 16px !important; }
-button.primary:hover { background: #E4E4E7 !important; }
 label span { color: #A1A1AA !important; font-weight: 600 !important; }
 """
 
 with gr.Blocks(title="AI Creative Studio", css=custom_css) as demo:
-    gr.Markdown("""
-    <div style="padding: 10px 0;">
-        <span style="color: #A1A1AA; font-size: 14px; font-weight: 600;">AutoClip AI / Studio</span>
-        <h1 style="font-size: 32px; font-weight: 800; letter-spacing: -0.5px; margin: 6px 0; color: #FFFFFF;">
-            AI CREATIVE PRODUCTION STUDIO
-        </h1>
-        <p style="color: #A1A1AA; font-size: 15px; margin: 0;">
-            Generate cinema-grade YouTube & Shorts videos with automated scripting, real visuals, motion, and voiceover.
-        </p>
-    </div>
-    """)
+    gr.Markdown("## 🎬 AI CREATIVE PRODUCTION STUDIO")
+    gr.Markdown("Generate cinema-grade YouTube & Shorts videos with automated scripting, visuals, motion, and voiceover.")
 
-    with gr.Group():
-        prompt_box = gr.Textbox(
-            label="CREATIVE PROMPT",
-            lines=3,
-            placeholder="Describe your video idea (e.g., Gaming PC mein NVMe SSD lagane ke 3 sabse bade fayde)..."
-        )
-        with gr.Row():
-            lang = gr.Radio(["Hindi", "English"], value="Hindi", label="VOICEOVER LANGUAGE")
-            fmt = gr.Radio(["9:16 (Shorts)", "16:9 (YouTube)"], value="9:16 (Shorts)", label="ASPECT RATIO")
-            scenes_dd = gr.Dropdown(["3", "4", "5"], value="4", label="SCENE COUNT")
+    prompt_box = gr.Textbox(
+        label="CREATIVE PROMPT",
+        lines=3,
+        placeholder="Describe your video idea (e.g., Gaming PC mein NVMe SSD lagane ke 3 sabse bade fayde)..."
+    )
 
-        with gr.Accordion("⚙️ Studio API Settings", open=False):
+    with gr.Row():
+        lang = gr.Radio(["Hindi", "English"], value="Hindi", label="VOICEOVER LANGUAGE")
+        fmt = gr.Radio(["9:16 (Shorts)", "16:9 (YouTube)"], value="9:16 (Shorts)", label="ASPECT RATIO")
+        scenes_dd = gr.Dropdown(["3", "4", "5"], value="4", label="SCENE COUNT")
+
+    with gr.Accordion("⚙️ Studio API Settings", open=False):
+        api_box = gr.Textbox(label="Gemini API Key", type="password", value=GEMINI_API_KEY)
+
+    btn = gr.Button("Generate Production Video", variant="primary")
+    status = gr.Textbox(label="PRODUCTION STATUS", interactive=False)
+    out_vid = gr.Video(label="FINAL MASTER OUTPUT")
+
+    btn.click(
+        fn=create_pro_video,
+        inputs=[prompt_box, lang, fmt, scenes_dd, api_box],
+        outputs=[out_vid, status]
+    )
+
+port = int(os.environ.get("PORT", 7860))
+demo.queue(default_concurrency_limit=1).launch(server_name="0.0.0.0", server_port=port)
