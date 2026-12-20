@@ -18,7 +18,6 @@ def get_audio_dur(path):
     return 4.0
 
 def generate_real_clip(video_prompt, hf_token, out_path):
-def generate_real_clip(video_prompt, hf_token, out_path):
     client = InferenceClient(provider="auto", api_key=hf_token)
     models = ["Wan-AI/Wan2.2-TI2V-5B", "Wan-AI/Wan2.1-T2V-1.3B", "tencent/HunyuanVideo-1.5"]
     last_err = None
@@ -33,7 +32,6 @@ def generate_real_clip(video_prompt, hf_token, out_path):
             last_err = e
             continue
     raise Exception(f"Provider/Credit issue: {last_err}")
-
 
 def create_real_ai_video(prompt, lang, fmt, gemini_key_in, hf_token_in):
     g_key = gemini_key_in.strip() or GEMINI_API_KEY
@@ -50,10 +48,7 @@ def create_real_ai_video(prompt, lang, fmt, gemini_key_in, hf_token_in):
     try:
         g_client = genai.Client(api_key=g_key)
         lstr = "Hindi (Devanagari script)" if "Hindi" in lang else "English"
-        sys_p = f"""Break this video idea into 3 short visual scenes: '{prompt}'.
-Return ONLY valid JSON array of 3 objects with keys:
-- "narration": short spoken line in {lstr} (8-12 words)
-- "video_prompt": detailed realistic 4k camera shot description in English (e.g., 'Close up of technician hands installing CPU on gaming motherboard, RGB lighting, cinematic')"""
+        sys_p = f"Break this video idea into 3 short visual scenes: '{prompt}'. Return ONLY valid JSON array of 3 objects with keys: narration (8-12 words in {lstr}) and video_prompt (detailed 4k camera shot in English)."
 
         res = g_client.models.generate_content(model="gemini-3.5-flash-lite", contents=sys_p)
         raw = res.text.strip()
