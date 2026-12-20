@@ -18,8 +18,9 @@ def get_audio_dur(path):
     return 4.0
 
 def generate_real_clip(video_prompt, hf_token, out_path):
-    client = InferenceClient(token=hf_token)
-    models = ["Wan-AI/Wan2.1-T2V-1.3B", "Lightricks/LTX-Video", "THUDM/CogVideoX-2b"]
+def generate_real_clip(video_prompt, hf_token, out_path):
+    client = InferenceClient(provider="auto", api_key=hf_token)
+    models = ["Wan-AI/Wan2.2-TI2V-5B", "Wan-AI/Wan2.1-T2V-1.3B", "tencent/HunyuanVideo-1.5"]
     last_err = None
     for m in models:
         try:
@@ -31,7 +32,8 @@ def generate_real_clip(video_prompt, hf_token, out_path):
         except Exception as e:
             last_err = e
             continue
-    raise Exception(f"Video AI busy or token limit: {last_err}")
+    raise Exception(f"Provider/Credit issue: {last_err}")
+
 
 def create_real_ai_video(prompt, lang, fmt, gemini_key_in, hf_token_in):
     g_key = gemini_key_in.strip() or GEMINI_API_KEY
