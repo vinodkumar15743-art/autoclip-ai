@@ -2,4 +2,5 @@ gradio
 imageio-ffmpeg
 google-genai
 gTTS
-requests
+Pillow
+
