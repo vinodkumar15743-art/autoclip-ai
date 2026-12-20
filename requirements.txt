@@ -1,2 +1,6 @@
 gradio
-gradio_client
+imageio-ffmpeg
+google-genai
+edge-tts
+Pillow
+requests
