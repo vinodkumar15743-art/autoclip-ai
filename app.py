@@ -1,109 +1,145 @@
 import os
-import shutil
+import json
+import uuid
+import asyncio
+import urllib.parse
 import subprocess
+import requests
+import edge_tts
 import gradio as gr
 import imageio_ffmpeg
+from google import genai
 
 FFMPEG_EXE = imageio_ffmpeg.get_ffmpeg_exe()
-OUTPUT_DIR = "/tmp/autoclip_saved"
-os.makedirs(OUTPUT_DIR, exist_ok=True)
-SAVED_MERGED = os.path.join(OUTPUT_DIR, "latest_merged.mp4")
+GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "")
 
-def load_last_work():
-    if os.path.exists(SAVED_MERGED) and os.path.getsize(SAVED_MERGED) > 0:
-        return SAVED_MERGED, SAVED_MERGED, "✅ Pichhla video recover ho gaya! Niche se download karein."
-    return None, None, "ℹ️ Koi purana video nahi mila (Naya video generate karein)."
+async def generate_voice(text, voice, out_audio):
+    communicate = edge_tts.Communicate(text, voice)
+    await communicate.save(out_audio)
 
-def process_videos(v1, v2, v3, v4, mode, video_format):
-    video_files = [v for v in [v1, v2, v3, v4] if v is not None]
-    if not video_files:
-        return None, None, "❌ Kam se kam ek video upload karein!"
+def get_audio_duration(audio_path):
+    cmd = [FFMPEG_EXE, "-i", audio_path]
+    res = subprocess.run(cmd, stderr=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+    for line in res.stderr.splitlines():
+        if "Duration:" in line:
+            t = line.split("Duration:")[1].split(",")[0].strip()
+            h, m, s = t.split(":")
+            return float(h)*3600 + float(m)*60 + float(s)
+    return 4.0
 
-    if os.path.exists(SAVED_MERGED):
-        os.remove(SAVED_MERGED)
+def create_video_from_prompt(prompt, language, video_format, api_key_input):
+    api_key = api_key_input.strip() if api_key_input.strip() else GEMINI_API_KEY
+    if not api_key:
+        return None, "❌ Kripya apni Gemini API Key dalein!"
+    if not prompt.strip():
+        return None, "❌ Kripya video ka topic ya prompt likhein!"
 
-    temp_clips = []
+    job_id = str(uuid.uuid4())[:6]
+    work_dir = f"/tmp/vid_{job_id}"
+    os.makedirs(work_dir, exist_ok=True)
 
     try:
-        for i, v_path in enumerate(video_files):
-            clip_out = os.path.join(OUTPUT_DIR, f"temp_{i}.mp4")
+        client = genai.Client(api_key=api_key)
+        lang_instruction = "Hindi (Devanagari script)" if "Hindi" in language else "English"
+        
+        sys_prompt = f"""
+        Create a short 3-scene YouTube video script on the topic: '{prompt}'.
+        Write the narration in {lang_instruction}.
+        Return ONLY valid JSON array of 3 objects. Each object must have:
+        - "narration": short spoken sentence (10-15 words)
+        - "image_prompt": detailed English visual description for AI image generator
+        Example: [{{"narration": "...", "image_prompt": "..."}}]
+        """
+        
+        response = client.models.generate_content(
+            model="gemini-2.5-flash",
+            contents=sys_prompt,
+        )
+        
+        raw_text = response.text.strip()
+        if "```json" in raw_text:
+            raw_text = raw_text.split("```json")[1].split("```")[0].strip()
+        elif "```" in raw_text:
+            raw_text = raw_text.split("```")[1].split("```")[0].strip()
             
-            if video_format == "9:16 (Shorts)":
-                vf_filter = "scale=-2:480,crop=270:480"
-            else:
-                vf_filter = "scale=-2:480"
+        scenes = json.loads(raw_text)
+        voice = "hi-IN-MadhurNeural" if "Hindi" in language else "en-US-ChristopherNeural"
+        
+        w, h = (720, 1280) if "9:16" in video_format else (1280, 720)
+        scene_videos = []
 
+        for idx, scene in enumerate(scenes):
+            narration = scene["narration"]
+            img_prompt = urllib.parse.quote(scene["image_prompt"] + ", cinematic, 4k, high quality")
+            
+            audio_path = os.path.join(work_dir, f"audio_{idx}.mp3")
+            asyncio.run(generate_voice(narration, voice, audio_path))
+            dur = get_audio_duration(audio_path) + 0.4
+
+            img_url = f"https://pollinations.ai{img_prompt}?width={w}&height={h}&nologo=true"
+            img_path = os.path.join(work_dir, f"img_{idx}.jpg")
+            img_data = requests.get(img_url, timeout=30).content
+            with open(img_path, "wb") as f:
+                f.write(img_data)
+
+            clip_path = os.path.join(work_dir, f"clip_{idx}.mp4")
             cmd = [
-                FFMPEG_EXE, "-y", "-i", v_path,
-                "-t", "10",
-                "-vf", vf_filter,
-                "-c:v", "libx264", "-preset", "ultrafast", "-crf", "28",
-                "-c:a", "aac", "-b:a", "96k",
-                clip_out
+                FFMPEG_EXE, "-y",
+                "-loop", "1", "-i", img_path,
+                "-i", audio_path,
+                "-c:v", "libx264", "-t", str(dur),
+                "-pix_fmt", "yuv420p", "-vf", f"scale={w}:{h}",
+                "-preset", "ultrafast",
+                "-c:a", "aac", "-b:a", "128k",
+                "-shortest", clip_path
             ]
             subprocess.run(cmd, check=True)
-            temp_clips.append(clip_out)
+            scene_videos.append(clip_path)
 
-        list_file = os.path.join(OUTPUT_DIR, "list.txt")
+        list_file = os.path.join(work_dir, "list.txt")
         with open(list_file, "w") as f:
-            for clip in temp_clips:
-                f.write(f"file '{clip}'\n")
+            for sv in scene_videos:
+                f.write(f"file '{sv}'\n")
 
+        final_out = f"/tmp/final_ai_video_{job_id}.mp4"
         merge_cmd = [
             FFMPEG_EXE, "-y", "-f", "concat", "-safe", "0",
-            "-i", list_file, "-c", "copy", SAVED_MERGED
+            "-i", list_file, "-c", "copy", final_out
         ]
         subprocess.run(merge_cmd, check=True)
-        
-        os.remove(list_file)
-        for clip in temp_clips:
-            if os.path.exists(clip):
-                os.remove(clip)
 
-        return SAVED_MERGED, SAVED_MERGED, "✅ Video taiyar hai! Reload karne par bhi yahi rahega."
+        return final_out, "✅ Aapka AI Video taiyar hai! Niche se download karein."
 
     except Exception as e:
-        return None, None, f"❌ Error: {str(e)}"
+        return None, f"❌ Error: {str(e)}"
 
-with gr.Blocks(title="AutoClip AI") as demo:
-    gr.Markdown("## 🎬 AutoClip AI - Fast & Free Video Clipper")
+with gr.Blocks(title="AutoVideo AI") as demo:
+    gr.Markdown("## 🎬 AutoVideo AI - Prompt Se Video Banayein")
+    
+    api_box = gr.Textbox(
+        label="Gemini API Key (Ek baar dalein)", 
+        type="password", 
+        value=GEMINI_API_KEY,
+        placeholder="AIzaSy... ya AQ.Ab8..."
+    )
+    prompt_box = gr.Textbox(
+        label="Video Topic / Prompt Likhein", 
+        lines=3, 
+        placeholder="Jaise: Success ke 3 sabse bade niyam, ya Gaming PC build kaise karein..."
+    )
     
     with gr.Row():
-        v1 = gr.Video(label="Video 1")
-        v2 = gr.Video(label="Video 2")
-        v3 = gr.Video(label="Video 3")
-        v4 = gr.Video(label="Video 4")
+        lang = gr.Radio(["Hindi", "English"], value="Hindi", label="Voice Language")
+        fmt = gr.Radio(["9:16 (Shorts)", "16:9 (YouTube)"], value="9:16 (Shorts)", label="Video Size")
         
-    with gr.Row():
-        mode = gr.Radio(["Merge All Clips"], value="Merge All Clips", label="Output Mode")
-        video_format = gr.Radio(["16:9 (YouTube)", "9:16 (Shorts)"], value="9:16 (Shorts)", label="Aspect Ratio")
-        
-    with gr.Row():
-        btn = gr.Button("🚀 Generate Clips", variant="primary")
-        recover_btn = gr.Button("🔄 Reload Last Video")
-        
+    btn = gr.Button("✨ Generate AI Video", variant="primary")
     status = gr.Textbox(label="Status")
+    out_vid = gr.Video(label="Generated AI Video")
     
-    with gr.Row():
-        out_video = gr.Video(label="Video Preview")
-        out_file = gr.File(label="📥 Direct Download File (Click to Save)")
-        
     btn.click(
-        fn=process_videos,
-        inputs=[v1, v2, v3, v4, mode, video_format],
-        outputs=[out_video, out_file, status]
-    )
-    
-    recover_btn.click(
-        fn=load_last_work,
-        inputs=None,
-        outputs=[out_video, out_file, status]
-    )
-    
-    demo.load(
-        fn=load_last_work,
-        inputs=None,
-        outputs=[out_video, out_file, status]
+        fn=create_video_from_prompt,
+        inputs=[prompt_box, lang, fmt, api_box],
+        outputs=[out_vid, status]
     )
 
 port = int(os.environ.get("PORT", 7860))
