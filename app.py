@@ -1,11 +1,10 @@
 import os
 import json
 import uuid
-import asyncio
 import urllib.parse
 import subprocess
 import requests
-import edge_tts
+from gtts import gTTS
 import gradio as gr
 import imageio_ffmpeg
 from google import genai
@@ -13,9 +12,9 @@ from google import genai
 FFMPEG_EXE = imageio_ffmpeg.get_ffmpeg_exe()
 GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "")
 
-async def generate_voice(text, voice, out_audio):
-    communicate = edge_tts.Communicate(text, voice)
-    await communicate.save(out_audio)
+def generate_voice(text, lang_code, out_audio):
+    tts = gTTS(text=text, lang=lang_code, slow=False)
+    tts.save(out_audio)
 
 def get_audio_duration(audio_path):
     cmd = [FFMPEG_EXE, "-i", audio_path]
@@ -63,7 +62,7 @@ def create_video_from_prompt(prompt, language, video_format, api_key_input):
             raw_text = raw_text.split("```")[1].split("```")[0].strip()
             
         scenes = json.loads(raw_text)
-        voice = "hi-IN-MadhurNeural" if "Hindi" in language else "en-US-ChristopherNeural"
+        lang_code = "hi" if "Hindi" in language else "en"
         
         w, h = (720, 1280) if "9:16" in video_format else (1280, 720)
         scene_videos = []
@@ -73,7 +72,7 @@ def create_video_from_prompt(prompt, language, video_format, api_key_input):
             img_prompt = urllib.parse.quote(scene["image_prompt"] + ", cinematic, 4k, high quality")
             
             audio_path = os.path.join(work_dir, f"audio_{idx}.mp3")
-            asyncio.run(generate_voice(narration, voice, audio_path))
+            generate_voice(narration, lang_code, audio_path)
             dur = get_audio_duration(audio_path) + 0.4
 
             img_url = f"https://pollinations.ai{img_prompt}?width={w}&height={h}&nologo=true"
