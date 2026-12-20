@@ -14,9 +14,19 @@ from google import genai
 FFMPEG_EXE = imageio_ffmpeg.get_ffmpeg_exe()
 GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "")
 
-def generate_voice(text, lang_code, out_audio):
-    tts = gTTS(text=text, lang=lang_code, slow=False)
-    tts.save(out_audio)
+def call_gemini(prompt_text, api_key):
+    client = genai.Client(api_key=api_key)
+    models_to_try = ["gemini-3.5-flash-lite", "gemini-2.5-flash-lite", "gemini-3-flash-preview"]
+    last_err = None
+    for m_name in models_to_try:
+        try:
+            response = client.models.generate_content(model=m_name, contents=prompt_text)
+            if response and response.text:
+                return response.text.strip()
+        except Exception as e:
+            last_err = e
+            continue
+    raise last_err
 
 def get_audio_duration(audio_path):
     cmd = [FFMPEG_EXE, "-i", audio_path]
@@ -46,130 +56,139 @@ def fetch_topic_image(keyword, out_path):
         pass
     return False
 
-def create_cinematic_frame(raw_img_path, badge_text, headline, subtext, w, h, out_img):
-    if raw_img_path and os.path.exists(raw_img_path):
+def create_styled_frame(raw_img_path, badge_text, headline, subtext, watermark, theme, w, h, out_img):
+    themes = {
+        "Royal Blue": ((15, 32, 75), (255, 215, 0), (255, 255, 255)),
+        "Clean Light": ((245, 247, 250), (37, 99, 235), (15, 23, 42)),
+        "Midnight Tech": ((18, 20, 28), (56, 189, 248), (255, 255, 255)),
+        "Emerald Pro": ((12, 48, 38), (52, 211, 153), (255, 255, 255)),
+    }
+    bg_col, accent_col, text_col = themes.get(theme, themes["Royal Blue"])
+
+    if raw_img_path and os.path.exists(raw_img_path) and theme != "Clean Light":
         try:
-            bg = Image.open(raw_img_path).convert("RGB")
-            bg = bg.resize((w, h), Image.Resampling.LANCZOS)
+            bg = Image.open(raw_img_path).convert("RGB").resize((w, h), Image.Resampling.LANCZOS)
             bg = bg.filter(ImageFilter.GaussianBlur(radius=2))
-            bg = ImageEnhance.Brightness(bg).enhance(0.38)
+            bg = ImageEnhance.Brightness(bg).enhance(0.40)
         except:
-            bg = Image.new("RGB", (w, h), color=(14, 16, 24))
+            bg = Image.new("RGB", (w, h), color=bg_col)
     else:
-        bg = Image.new("RGB", (w, h), color=(14, 16, 24))
+        bg = Image.new("RGB", (w, h), color=bg_col)
 
     draw = ImageDraw.Draw(bg)
     pad = 45
-    draw.rounded_rectangle([pad, pad, w - pad, h - pad], radius=28, outline=(65, 70, 85), width=3)
+    draw.rounded_rectangle([pad, pad, w - pad, h - pad], radius=26, outline=accent_col, width=5)
 
     try:
-        font_badge = ImageFont.load_default(size=28)
+        font_badge = ImageFont.load_default(size=30)
         font_head = ImageFont.load_default(size=58 if w < h else 64)
         font_sub = ImageFont.load_default(size=34 if w < h else 38)
     except:
         font_badge = font_head = font_sub = ImageFont.load_default()
 
-    draw.text((pad + 35, pad + 35), badge_text.upper(), fill=(160, 170, 190), font=font_badge)
+    draw.text((pad + 35, pad + 35), badge_text.upper(), fill=accent_col, font=font_badge)
 
-    wrap_w = 18 if w < h else 32
-    head_lines = textwrap.wrap(headline.upper(), width=wrap_w)
+    head_lines = textwrap.wrap(headline.upper(), width=18 if w < h else 32)
     sub_lines = textwrap.wrap(subtext, width=28 if w < h else 48)
 
-    y_pos = int(h * 0.36)
+    y_pos = int(h * 0.35)
     for line in head_lines:
-        draw.text((pad + 35, y_pos), line, fill=(255, 255, 255), font=font_head)
+        draw.text((pad + 35, y_pos), line, fill=text_col, font=font_head)
         y_pos += 72
 
     y_pos += 25
+    sub_col = (71, 85, 105) if theme == "Clean Light" else (210, 215, 225)
     for line in sub_lines:
-        draw.text((pad + 35, y_pos), line, fill=(185, 190, 205), font=font_sub)
+        draw.text((pad + 35, y_pos), line, fill=sub_col, font=font_sub)
         y_pos += 46
 
-    draw.text((pad + 35, h - pad - 55), "AI CREATIVE STUDIO", fill=(110, 115, 130), font=font_badge)
+    wm_text = watermark.strip() if watermark.strip() else "AUTO VIDEO STUDIO"
+    draw.text((pad + 35, h - pad - 55), wm_text.upper(), fill=accent_col, font=font_badge)
     bg.save(out_img)
 
-def create_pro_video(prompt, language, video_format, scene_count, api_key_input):
+# STEP 1: Generate Editable Script First
+def generate_script_preview(prompt, language, scene_count, api_key_input):
     api_key = api_key_input.strip() if api_key_input.strip() else GEMINI_API_KEY
     if not api_key:
-        return None, "❌ Error: Gemini API Key missing!"
+        return "", "❌ Gemini API Key missing!"
     if not prompt.strip():
-        return None, "❌ Error: Please enter a creative prompt!"
+        return "", "❌ Pehle video ka topic likhein!"
+
+    try:
+        lang_instruction = "Hindi (Devanagari script)" if "Hindi" in language else "English"
+        num_scenes = int(scene_count)
+        sys_prompt = f"""
+        Create a {num_scenes}-scene viral YouTube video script on: '{prompt}'.
+        Return ONLY a valid JSON array of {num_scenes} objects. Each object must have:
+        - "badge": short tag like "01 / HOOK", "02 / TIP 1", "03 / TIP 2"
+        - "headline": punchy 3-5 word English title for screen
+        - "subtext": short 6-10 word English/Hinglish subtitle
+        - "narration": spoken voiceover in {lang_instruction} (12-16 words)
+        - "search_keyword": 2-word English noun for background photo
+        """
+        raw_text = call_gemini(sys_prompt, api_key)
+        if "```json" in raw_text:
+            raw_text = raw_text.split("```json")[1].split("```").strip()
+        elif "```" in raw_text:
+            raw_text = raw_text.split("```").split("```")[0].strip()
+        # Validate JSON
+        parsed = json.loads(raw_text)
+        return json.dumps(parsed, indent=2, ensure_ascii=False), "✅ Script taiyar hai! Aap niche script mein badlav bhi kar sakte hain, phir 'Render Video' dabayein."
+    except Exception as e:
+        return "", f"❌ Error: {str(e)}"
+
+# STEP 2: Render Final Video from Script
+def render_video_from_script(script_json, language, video_format, theme, watermark, voice_speed):
+    if not script_json.strip():
+        return None, "❌ Pehle '1. Generate Script' button dabakar script banayein!"
 
     job_id = str(uuid.uuid4())[:6]
-    work_dir = f"/tmp/studio_{job_id}"
+    work_dir = f"/tmp/pro_{job_id}"
     os.makedirs(work_dir, exist_ok=True)
 
     try:
-        client = genai.Client(api_key=api_key)
-        lang_instruction = "Hindi (Devanagari script)" if "Hindi" in language else "English"
-        num_scenes = int(scene_count)
-
-        sys_prompt = f"""
-        You are an elite YouTube creative director. Create a {num_scenes}-scene viral video script on: '{prompt}'.
-        Return ONLY a valid JSON array of {num_scenes} objects. Each object must have:
-        - "badge": short tag like "01 / HOOK", "02 / FACT", "03 / POWER", "04 / SPEED", "05 / VERDICT"
-        - "headline": punchy 3-5 word English title for screen
-        - "subtext": short 6-10 word English/Hinglish subtitle summary
-        - "narration": engaging spoken voiceover in {lang_instruction} (12-16 words)
-        - "search_keyword": 2-word English noun to find a real background photo
-        """
-
-        models_to_try = ["gemini-3.5-flash-lite", "gemini-2.5-flash-lite", "gemini-3-flash-preview"]
-        response = None
-        last_err = None
-        for m_name in models_to_try:
-            try:
-                response = client.models.generate_content(model=m_name, contents=sys_prompt)
-                if response and response.text:
-                    break
-            except Exception as e:
-                last_err = e
-                continue
-        if not response:
-            raise last_err
-
-        raw_text = response.text.strip()
-        if "```json" in raw_text:
-            raw_text = raw_text.split("```json")[1].split("```")[0].strip()
-        elif "```" in raw_text:
-            raw_text = raw_text.split("```")[1].split("```")[0].strip()
-
-        scenes = json.loads(raw_text)
+        scenes = json.loads(script_json)
         lang_code = "hi" if "Hindi" in language else "en"
         w, h = (720, 1280) if "9:16" in video_format else (1280, 720)
         scene_videos = []
 
         for idx, sc in enumerate(scenes):
             audio_path = os.path.join(work_dir, f"aud_{idx}.mp3")
-            generate_voice(sc["narration"], lang_code, audio_path)
-            dur = get_audio_duration(audio_path) + 0.35
+            tts = gTTS(text=sc["narration"], lang=lang_code, slow=(voice_speed == "Slow"))
+            tts.save(audio_path)
+
+            # Speed adjustment if Fast selected
+            final_audio = audio_path
+            if voice_speed == "Fast (1.2x)":
+                final_audio = os.path.join(work_dir, f"aud_fast_{idx}.mp3")
+                subprocess.run([FFMPEG_EXE, "-y", "-i", audio_path, "-filter:a", "atempo=1.2", final_audio], check=True)
+
+            dur = get_audio_duration(final_audio) + 0.35
 
             raw_img = os.path.join(work_dir, f"raw_{idx}.jpg")
             has_img = fetch_topic_image(sc.get("search_keyword", "technology"), raw_img)
 
             frame_img = os.path.join(work_dir, f"frame_{idx}.jpg")
-            create_cinematic_frame(
+            create_styled_frame(
                 raw_img if has_img else None,
                 sc.get("badge", f"0{idx+1} / SCENE"),
-                sc.get("headline", "AI INSIGHT"),
+                sc.get("headline", "KEY POINT"),
                 sc.get("subtext", ""),
-                w, h, frame_img
+                watermark, theme, w, h, frame_img
             )
 
             clip_path = os.path.join(work_dir, f"clip_{idx}.mp4")
             frames = int(dur * 24)
-            zoom_filter = f"zoompan=z='min(zoom+0.0012,1.12)':d={frames}:x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':s={w}x{h}:fps=24"
+            zoom_filter = f"zoompan=z='min(zoom+0.0012,1.10)':d={frames}:x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':s={w}x{h}:fps=24"
 
             cmd = [
                 FFMPEG_EXE, "-y",
                 "-loop", "1", "-i", frame_img,
-                "-i", audio_path,
+                "-i", final_audio,
                 "-vf", zoom_filter,
                 "-c:v", "libx264", "-t", str(dur),
-                "-pix_fmt", "yuv420p",
-                "-preset", "ultrafast",
-                "-c:a", "aac", "-b:a", "128k",
-                "-shortest", clip_path
+                "-pix_fmt", "yuv420p", "-preset", "ultrafast",
+                "-c:a", "aac", "-b:a", "128k", "-shortest", clip_path
             ]
             subprocess.run(cmd, check=True)
             scene_videos.append(clip_path)
@@ -179,49 +198,34 @@ def create_pro_video(prompt, language, video_format, scene_count, api_key_input)
             for sv in scene_videos:
                 f.write(f"file '{sv}'\n")
 
-        final_out = f"/tmp/studio_pro_{job_id}.mp4"
+        final_out = f"/tmp/final_pro_{job_id}.mp4"
         subprocess.run([FFMPEG_EXE, "-y", "-f", "concat", "-safe", "0", "-i", list_file, "-c", "copy", final_out], check=True)
-
-        return final_out, "✅ Studio Production Complete! Download your video below."
-
+        return final_out, "✅ Final Video taiyar hai! Download karein."
     except Exception as e:
         return None, f"❌ Error: {str(e)}"
 
-custom_css = """
-body, .gradio-container { background-color: #09090B !important; color: #FFFFFF !important; }
-.block, .panel { background-color: #141417 !important; border: 1px solid #27272A !important; border-radius: 16px !important; }
-textarea, input { background-color: #1C1C21 !important; color: #FFFFFF !important; border: 1px solid #2E2E34 !important; border-radius: 10px !important; }
-button.primary { background: #FFFFFF !important; color: #09090B !important; font-weight: 700 !important; border-radius: 10px !important; font-size: 16px !important; }
-label span { color: #A1A1AA !important; font-weight: 600 !important; }
-"""
-
-with gr.Blocks(title="AI Creative Studio", css=custom_css) as demo:
-    gr.Markdown("## 🎬 AI CREATIVE PRODUCTION STUDIO")
-    gr.Markdown("Generate cinema-grade YouTube & Shorts videos with automated scripting, visuals, motion, and voiceover.")
-
-    prompt_box = gr.Textbox(
-        label="CREATIVE PROMPT",
-        lines=3,
-        placeholder="Describe your video idea (e.g., Gaming PC mein NVMe SSD lagane ke 3 sabse bade fayde)..."
-    )
-
-    with gr.Row():
-        lang = gr.Radio(["Hindi", "English"], value="Hindi", label="VOICEOVER LANGUAGE")
-        fmt = gr.Radio(["9:16 (Shorts)", "16:9 (YouTube)"], value="9:16 (Shorts)", label="ASPECT RATIO")
-        scenes_dd = gr.Dropdown(["3", "4", "5"], value="4", label="SCENE COUNT")
-
-    with gr.Accordion("⚙️ Studio API Settings", open=False):
-        api_box = gr.Textbox(label="Gemini API Key", type="password", value=GEMINI_API_KEY)
-
-    btn = gr.Button("Generate Production Video", variant="primary")
-    status = gr.Textbox(label="PRODUCTION STATUS", interactive=False)
-    out_vid = gr.Video(label="FINAL MASTER OUTPUT")
-
-    btn.click(
-        fn=create_pro_video,
-        inputs=[prompt_box, lang, fmt, scenes_dd, api_box],
-        outputs=[out_vid, status]
-    )
-
-port = int(os.environ.get("PORT", 7860))
-demo.queue(default_concurrency_limit=1).launch(server_name="0.0.0.0", server_port=port)
+# TAB 2: Video Clipper & Merger
+def merge_uploaded_videos(v1, v2, v3, clip_sec, video_format):
+    files = [v for v in [v1, v2, v3] if v is not None]
+    if not files:
+        return None, "❌ Kam se kam ek video upload karein!"
+    job_id = str(uuid.uuid4())[:6]
+    work_dir = f"/tmp/clip_{job_id}"
+    os.makedirs(work_dir, exist_ok=True)
+    try:
+        clips = []
+        vf = "scale=-2:480,crop=270:480" if "9:16" in video_format else "scale=-2:480"
+        for i, vp in enumerate(files):
+            out_c = os.path.join(work_dir, f"c_{i}.mp4")
+            subprocess.run([
+                FFMPEG_EXE, "-y", "-i", vp, "-t", str(int(clip_sec)),
+                "-vf", vf, "-c:v", "libx264", "-preset", "ultrafast", "-crf", "28",
+                "-c:a", "aac", "-b:a", "96k", out_c
+            ], check=True)
+            clips.append(out_c)
+        list_f = os.path.join(work_dir, "list.txt")
+        with open(list_f, "w") as f:
+            for c in clips:
+                f.write(f"file '{c}'\n")
+        merged = f"/tmp/merged_{job_id}.mp4"
+        subprocess.run([FFMPEG_EXE, "-y", "-f", "concat", "-safe", "0", "-i", list_f, "-c", "copy", merged], check=True)
