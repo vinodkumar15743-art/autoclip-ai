@@ -1,10 +1,10 @@
 import os
 import json
 import uuid
-import urllib.parse
+import textwrap
 import subprocess
-import requests
 from gtts import gTTS
+from PIL import Image, ImageDraw, ImageFont
 import gradio as gr
 import imageio_ffmpeg
 from google import genai
@@ -26,6 +26,30 @@ def get_audio_duration(audio_path):
             return float(h)*3600 + float(m)*60 + float(s)
     return 4.0
 
+def create_slide_image(title_text, bg_color, w, h, out_img):
+    img = Image.new("RGB", (w, h), color=bg_color)
+    draw = ImageDraw.Draw(img)
+    
+    # Border design
+    margin = 40
+    draw.rectangle([margin, margin, w - margin, h - margin], outline=(255, 200, 50), width=6)
+    
+    # Text wrap aur center alignment
+    font = ImageFont.load_default(size=42 if w < h else 48)
+    lines = textwrap.wrap(title_text, width=22 if w < h else 38)
+    
+    total_h = len(lines) * 60
+    y_text = (h - total_h) // 2
+    
+    for line in lines:
+        bbox = draw.textbbox((0, 0), line, font=font)
+        text_w = bbox[2] - bbox[0]
+        x_text = (w - text_w) // 2
+        draw.text((x_text, y_text), line, fill=(255, 255, 255), font=font)
+        y_text += 65
+        
+    img.save(out_img)
+
 def create_video_from_prompt(prompt, language, video_format, api_key_input):
     api_key = api_key_input.strip() if api_key_input.strip() else GEMINI_API_KEY
     if not api_key:
@@ -43,11 +67,10 @@ def create_video_from_prompt(prompt, language, video_format, api_key_input):
         
         sys_prompt = f"""
         Create a short 3-scene YouTube video script on the topic: '{prompt}'.
-        Write the narration in {lang_instruction}.
-        Return ONLY valid JSON array of 3 objects. Each object must have:
-        - "narration": short spoken sentence (10-15 words)
-        - "image_prompt": detailed English visual description for AI image generator
-        Example: [{{"narration": "...", "image_prompt": "..."}}]
+        Return ONLY a valid JSON array of 3 objects. Each object must have:
+        - "narration": short spoken sentence in {lang_instruction} (10-15 words)
+        - "slide_text": short punchy headline in English/Hinglish (4-7 words) to show on screen
+        Example: [{{"narration": "...", "slide_text": "..."}}]
         """
         
         response = client.models.generate_content(
@@ -57,31 +80,27 @@ def create_video_from_prompt(prompt, language, video_format, api_key_input):
         
         raw_text = response.text.strip()
         if "```json" in raw_text:
-            raw_text = raw_text.split("```json")[1].split("```").strip()
+            raw_text = raw_text.split("```json")[1].split("```")[0].strip()
         elif "```" in raw_text:
-            raw_text = raw_text.split("```").split("```")[0].strip()
+            raw_text = raw_text.split("```")[1].split("```")[0].strip()
             
         scenes = json.loads(raw_text)
         lang_code = "hi" if "Hindi" in language else "en"
-        
         w, h = (720, 1280) if "9:16" in video_format else (1280, 720)
+        
+        colors = [(20, 30, 60), (45, 20, 65), (15, 50, 45)]
         scene_videos = []
 
         for idx, scene in enumerate(scenes):
             narration = scene["narration"]
-            img_prompt = urllib.parse.quote(scene["image_prompt"] + ", cinematic, 4k")
+            slide_text = scene.get("slide_text", prompt[:30])
             
             audio_path = os.path.join(work_dir, f"audio_{idx}.mp3")
             generate_voice(narration, lang_code, audio_path)
-            dur = get_audio_duration(audio_path) + 0.4
+            dur = get_audio_duration(audio_path) + 0.3
 
-            base_url = "https://pollinations.ai" + "/prompt/"
-            img_url = f"{base_url}{img_prompt}?width={w}&height={h}&nologo=true"
-            
             img_path = os.path.join(work_dir, f"img_{idx}.jpg")
-            img_data = requests.get(img_url, timeout=30).content
-            with open(img_path, "wb") as f:
-                f.write(img_data)
+            create_slide_image(slide_text, colors[idx % len(colors)], w, h, img_path)
 
             clip_path = os.path.join(work_dir, f"clip_{idx}.mp4")
             cmd = [
@@ -89,7 +108,7 @@ def create_video_from_prompt(prompt, language, video_format, api_key_input):
                 "-loop", "1", "-i", img_path,
                 "-i", audio_path,
                 "-c:v", "libx264", "-t", str(dur),
-                "-pix_fmt", "yuv420p", "-vf", f"scale={w}:{h}",
+                "-pix_fmt", "yuv420p",
                 "-preset", "ultrafast",
                 "-c:a", "aac", "-b:a", "128k",
                 "-shortest", clip_path
@@ -109,24 +128,23 @@ def create_video_from_prompt(prompt, language, video_format, api_key_input):
         ]
         subprocess.run(merge_cmd, check=True)
 
-        return final_out, "✅ Aapka AI Video taiyar hai! Niche se download karein."
+        return final_out, "✅ Video sirf kuch seconds mein taiyar ho gaya! Niche se download karein."
 
     except Exception as e:
         return None, f"❌ Error: {str(e)}"
 
 with gr.Blocks(title="AutoVideo AI") as demo:
-    gr.Markdown("## 🎬 AutoVideo AI - Prompt Se Video Banayein")
+    gr.Markdown("## 🎬 AutoVideo AI - Super Fast Prompt Se Video Banayein")
     
     api_box = gr.Textbox(
-        label="Gemini API Key (Ek baar dalein)", 
+        label="Gemini API Key", 
         type="password", 
-        value=GEMINI_API_KEY,
-        placeholder="AIzaSy... ya AQ.Ab8..."
+        value=GEMINI_API_KEY
     )
     prompt_box = gr.Textbox(
         label="Video Topic / Prompt Likhein", 
         lines=3, 
-        placeholder="Jaise: Success ke 3 sabse bade niyam, ya Gaming PC build kaise karein..."
+        placeholder="Jaise: Gaming PC mein NVMe SSD lagane ke 3 fayde..."
     )
     
     with gr.Row():
