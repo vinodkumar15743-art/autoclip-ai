@@ -146,5 +146,5 @@ t1 = gr.Interface(ai_video_gen, [gr.Textbox(label="Topic / Prompt", lines=2), gr
 t2 = gr.Interface(clip_merge, [gr.Video(label="Video 1"), gr.Video(label="Video 2"), gr.Video(label="Video 3"), gr.Slider(3, 30, value=10, step=1, label="Seconds"), gr.Radio(["9:16 (Shorts)", "16:9 (YouTube)"], value="9:16 (Shorts)", label="Format")], [gr.Video(label="Merged Video"), gr.Textbox(label="Status")])
 t3 = gr.Interface(seo_gen, [gr.Textbox(label="YouTube Topic"), gr.Textbox(label="Gemini API Key", type="password", value=GEMINI_API_KEY)], [gr.Textbox(label="Titles, Description & Tags", lines=10)])
 
-demo = gr.TabbedInterface([t1, t2, t3], ["✨ AI Video Creator", "✂️ Video Clipper", "📈 YouTube SEO"], title="🎬 AutoClip AI — All-in-One Studio", theme=gr.themes.Soft())
-demo.queue(default_concurrency_limit=1).launch(server_name="0.0.0.0", server_port=int(os.environ.get("PORT", 7860)))
+demo = gr.TabbedInterface([t1, t2, t3], ["✨ AI Video Creator", "✂️ Video Clipper", "📈 YouTube SEO"], title="🎬 AutoClip AI — All-in-One Studio")
+demo.queue(default_concurrency_limit=1).launch(server_name="0.0.0.0", server_port=int(os.environ.get("PORT", 7860)), theme=gr.themes.Soft())
