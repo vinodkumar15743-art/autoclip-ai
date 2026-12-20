@@ -1,6 +1,6 @@
-import os, json, uuid, asyncio, textwrap, subprocess, requests
+import os, json, uuid, time, textwrap, threading, subprocess, requests
 from PIL import Image, ImageDraw, ImageFont, ImageEnhance
-import edge_tts
+from gtts import gTTS
 import gradio as gr
 import imageio_ffmpeg
 from google import genai
@@ -8,8 +8,18 @@ from google import genai
 FFMPEG_EXE = imageio_ffmpeg.get_ffmpeg_exe()
 GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "")
 
-async def make_voice(text, voice, out_path):
-    await edge_tts.Communicate(text, voice).save(out_path)
+STATE_DIR = "/tmp/vinod_studio_state"
+os.makedirs(STATE_DIR, exist_ok=True)
+LAST_VIDEO_FILE = os.path.join(STATE_DIR, "latest_master.mp4")
+
+job_state = {
+    "running": False,
+    "status": "ℹ️ Ready! Script dalein aur 'Generate Video' dabayein.",
+    "video_path": LAST_VIDEO_FILE if os.path.exists(LAST_VIDEO_FILE) else None
+}
+
+def make_voice(text, lang_code, out_path):
+    gTTS(text=text, lang=lang_code, slow=False).save(out_path)
 
 def get_dur(path):
     res = subprocess.run([FFMPEG_EXE, "-i", path], stderr=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
@@ -20,17 +30,10 @@ def get_dur(path):
     return 4.0
 
 def fetch_wiki_hd_image(topic_title, out_jpg):
-    headers = {"User-Agent": "VinodPCStudio/5.0 (vinod@example.com)"}
+    headers = {"User-Agent": "VinodPCStudio/6.0 (vinod@example.com)"}
     wiki_api = "https://" + "en.wikipedia.org/w/api.php"
     try:
-        # Step 1: Exact Wikipedia page image check karein
-        params = {
-            "action": "query",
-            "titles": topic_title,
-            "prop": "pageimages",
-            "pithumbsize": "1280",
-            "format": "json"
-        }
+        params = {"action": "query", "titles": topic_title, "prop": "pageimages", "pithumbsize": "1280", "format": "json"}
         r = requests.get(wiki_api, params=params, headers=headers, timeout=10).json()
         for p in r.get("query", {}).get("pages", {}).values():
             u = p.get("thumbnail", {}).get("source", "")
@@ -39,16 +42,7 @@ def fetch_wiki_hd_image(topic_title, out_jpg):
                     f.write(requests.get(u, headers=headers, timeout=12).content)
                 return True
 
-        # Step 2: Agar exact title na mile toh search karke image nikalen
-        s_params = {
-            "action": "query",
-            "generator": "search",
-            "gsrsearch": topic_title,
-            "gsrlimit": "3",
-            "prop": "pageimages",
-            "pithumbsize": "1280",
-            "format": "json"
-        }
+        s_params = {"action": "query", "generator": "search", "gsrsearch": topic_title, "gsrlimit": "3", "prop": "pageimages", "pithumbsize": "1280", "format": "json"}
         sr = requests.get(wiki_api, params=s_params, headers=headers, timeout=10).json()
         for p in sr.get("query", {}).get("pages", {}).values():
             u = p.get("thumbnail", {}).get("source", "")
@@ -85,17 +79,12 @@ def make_overlay(caption, brand, w, h, out_png):
         yt += 46
     ov.save(out_png)
 
-def build_youtube_video(script_prompt, lang, fmt, scenes_count, brand_name, api_key_in, progress=gr.Progress()):
-    key = api_key_in.strip() or GEMINI_API_KEY
-    if not key or not script_prompt.strip():
-        return None, "❌ Topic/Script aur Gemini API Key dalein!"
-
-    progress(0.05, desc="5% - Gemini AI se scene-by-scene script ban rahi hai...")
+def background_worker(script_prompt, lang, fmt, scenes_count, brand_name, key):
     jid = str(uuid.uuid4())[:6]
     wdir = f"/tmp/yt_{jid}"
     os.makedirs(wdir, exist_ok=True)
-
     try:
+        job_state["status"] = "⏳ 5% - Gemini AI se script aur scenes taiyar ho rahe hain..."
         client = genai.Client(api_key=key)
         lstr = "Hindi (Devanagari script)" if "Hindi" in lang else "English"
         n = int(scenes_count)
@@ -103,7 +92,7 @@ def build_youtube_video(script_prompt, lang, fmt, scenes_count, brand_name, api_
 Return ONLY a valid JSON array of {n} objects. Each object MUST have:
 - "narration": energetic YouTuber voiceover in {lstr} (12-16 words)
 - "caption": short punchy English/Hinglish on-screen subtitle (5-8 words)
-- "wiki_topic": exact English Wikipedia article title for real hardware photo (use titles like "Motherboard", "Central processing unit", "Random-access memory", "Solid-state drive", "Graphics processing unit", "Power supply unit", "Computer cooling", "Gaming computer")"""
+- "wiki_topic": exact English Wikipedia article title for real hardware photo (e.g. "Motherboard", "Central processing unit", "Random-access memory", "Solid-state drive", "Graphics processing unit", "Power supply unit", "Computer cooling", "Gaming computer")"""
 
         res = client.models.generate_content(model="gemini-3.5-flash-lite", contents=sys_p)
         raw = res.text.strip()
@@ -112,15 +101,15 @@ Return ONLY a valid JSON array of {n} objects. Each object MUST have:
         scenes = json.loads(raw)
 
         w, h = (720, 1280) if "9:16" in fmt else (1280, 720)
-        voice = "hi-IN-MadhurNeural" if "Hindi" in lang else "en-US-ChristopherNeural"
+        lcode = "hi" if "Hindi" in lang else "en"
         clips = []
 
         for i, sc in enumerate(scenes):
-            pct = 0.15 + (i * (0.75 / n))
-            progress(pct, desc=f"{int(pct*100)}% - Scene {i+1}/{n} (Real Hardware Photo + Voice + Zoom)...")
+            pct = int(15 + (i * (75 / n)))
+            job_state["status"] = f"⏳ {pct}% - Scene {i+1}/{n} ban raha hai (Screen lock hone par bhi kaam chalta rahega)..."
 
             aud = os.path.join(wdir, f"a_{i}.mp3")
-            asyncio.run(make_voice(sc["narration"], voice, aud))
+            make_voice(sc["narration"], lcode, aud)
             dur = get_dur(aud) + 0.3
 
             ov_png = os.path.join(wdir, f"ov_{i}.png")
@@ -147,30 +136,75 @@ Return ONLY a valid JSON array of {n} objects. Each object MUST have:
             ], check=True)
             clips.append(sync_vid)
 
-        progress(0.92, desc="92% - Final YouTube Video merge ho raha hai...")
+        job_state["status"] = "⏳ 92% - Final YouTube Video merge ho raha hai..."
         lf = os.path.join(wdir, "list.txt")
         with open(lf, "w") as f:
             f.writelines([f"file '{c}'\n" for c in clips])
 
-        final_out = f"/tmp/vinod_pc_final_{jid}.mp4"
-        subprocess.run([FFMPEG_EXE, "-y", "-f", "concat", "-safe", "0", "-i", lf, "-c", "copy", final_out], check=True)
-        progress(1.0, desc="100% - Complete!")
-        return final_out, "✅ 100% Complete! Aapka Pro YouTube Video taiyar hai."
+        subprocess.run([FFMPEG_EXE, "-y", "-f", "concat", "-safe", "0", "-i", lf, "-c", "copy", LAST_VIDEO_FILE], check=True)
+        job_state["video_path"] = LAST_VIDEO_FILE
+        job_state["status"] = "✅ 100% Complete! Video ban kar taiyar hai. Niche se download karein."
     except Exception as e:
-        return None, f"❌ Error: {str(e)}"
+        job_state["status"] = f"❌ Error: {str(e)}"
+    finally:
+        job_state["running"] = False
 
-demo = gr.Interface(
-    fn=build_youtube_video,
-    inputs=[
-        gr.Textbox(label="Video Topic ya Gaming PC Script Paste Karein", lines=4, placeholder="Gaming PC Assembly Guide..."),
-        gr.Radio(["Hindi", "English"], value="Hindi", label="Voice Language"),
-        gr.Radio(["16:9 (YouTube)", "9:16 (Shorts)"], value="16:9 (YouTube)", label="Video Size"),
-        gr.Dropdown(["3", "4", "5", "6"], value="5", label="Total Scenes"),
-        gr.Textbox(label="Channel Name / Watermark", value="VINOD PC SOLUTIONS"),
-        gr.Textbox(label="Gemini API Key", type="password", value=GEMINI_API_KEY)
-    ],
-    outputs=[gr.Video(label="Final YouTube Video"), gr.Textbox(label="Status")],
-    title="🎬 AutoClip AI — Pro YouTube Hardware Video Studio"
-)
+def start_and_watch(script_prompt, lang, fmt, scenes_count, brand_name, api_key_in):
+    key = api_key_in.strip() or GEMINI_API_KEY
+    if not key or not script_prompt.strip():
+        yield job_state["video_path"], job_state["video_path"], "❌ Topic/Script aur Gemini API Key dalein!"
+        return
 
-demo.queue(default_concurrency_limit=1).launch(server_name="0.0.0.0", server_port=int(os.environ.get("PORT", 7860)))
+    if not job_state["running"]:
+        job_state["running"] = True
+        job_state["status"] = "🚀 Background Job Shuru Ho Gaya..."
+        t = threading.Thread(target=background_worker, args=(script_prompt, lang, fmt, scenes_count, brand_name, key), daemon=True)
+        t.start()
+
+    while job_state["running"]:
+        yield job_state["video_path"], job_state["video_path"], job_state["status"]
+        time.sleep(2)
+
+    yield job_state["video_path"], job_state["video_path"], job_state["status"]
+
+def check_status():
+    v = LAST_VIDEO_FILE if (os.path.exists(LAST_VIDEO_FILE) and not job_state["running"]) else job_state["video_path"]
+    return v, v, job_state["status"]
+
+wake_lock_js = """
+async () => {
+    try {
+        if ('wakeLock' in navigator) {
+            await navigator.wakeLock.request('screen');
+        }
+    } catch (e) {}
+}
+"""
+
+with gr.Blocks(title="AutoClip AI Studio") as demo:
+    gr.Markdown("# 🎬 AutoClip AI — Background-Safe YouTube Video Studio")
+    gr.Markdown("Ab phone ki screen band hone par bhi video banta rahega. App kholte hi taiyar video apne aap screen par aa jayega.")
+
+    script_in = gr.Textbox(label="Video Topic ya Gaming PC Script Paste Karein", lines=4)
+    with gr.Row():
+        lang_in = gr.Radio(["Hindi", "English"], value="Hindi", label="Voice Language")
+        fmt_in = gr.Radio(["16:9 (YouTube)", "9:16 (Shorts)"], value="16:9 (YouTube)", label="Video Size")
+        scenes_in = gr.Dropdown(["3", "4", "5", "6"], value="6", label="Total Scenes")
+
+    with gr.Row():
+        brand_in = gr.Textbox(label="Channel Name / Watermark", value="VINOD PC SOLUTIONS")
+        key_in = gr.Textbox(label="Gemini API Key", type="password", value=GEMINI_API_KEY)
+
+    with gr.Row():
+        gen_btn = gr.Button("🚀 Generate Video (Background Safe)", variant="primary")
+        sync_btn = gr.Button("🔄 Check Progress / Load Ready Video")
+
+    status_out = gr.Textbox(label="Live Progress Status", value=job_state["status"], interactive=False)
+    vid_out = gr.Video(label="Final YouTube Video Preview")
+    file_out = gr.File(label="📥 Direct Download Video (One-Tap Save)")
+
+    gen_btn.click(fn=start_and_watch, inputs=[script_in, lang_in, fmt_in, scenes_in, brand_in, key_in], outputs=[vid_out, file_out, status_out], js=wake_lock_js)
+    sync_btn.click(fn=check_status, inputs=None, outputs=[vid_out, file_out, status_out])
+    demo.load(fn=check_status, inputs=None, outputs=[vid_out, file_out, status_out])
+
+demo.queue().launch(server_name="0.0.0.0", server_port=int(os.environ.get("PORT", 7860)))
