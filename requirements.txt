@@ -2,5 +2,4 @@ gradio
 imageio-ffmpeg
 google-genai
 gTTS
-Pillow
-requests
+huggingface_hub
