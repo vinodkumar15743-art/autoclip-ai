@@ -76,6 +76,7 @@ def create_video_from_prompt(prompt, language, video_format, api_key_input):
             dur = get_audio_duration(audio_path) + 0.4
 
             img_url = f"https://pollinations.ai{img_prompt}?width={w}&height={h}&nologo=true"
+
             img_path = os.path.join(work_dir, f"img_{idx}.jpg")
             img_data = requests.get(img_url, timeout=30).content
             with open(img_path, "wb") as f:
