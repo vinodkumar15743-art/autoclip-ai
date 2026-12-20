@@ -13,13 +13,10 @@ def generate_via_colab(colab_url, prompt, lang, fmt, gemini_key):
         return None, "❌ Video ka topic ya prompt likhein!"
     try:
         client = Client(url)
-        result_video, status_msg = client.predict(
-            prompt=prompt,
-            lang=lang,
-            fmt=fmt,
-            gemini_key=g_key,
-            api_name="/predict"
-        )
+        res = client.predict(prompt, lang, fmt, g_key, fn_index=0)
+        result_video, status_msg = res[0], res[1]
+        if isinstance(result_video, dict):
+            result_video = result_video.get("video") or result_video.get("path")
         return result_video, status_msg
     except Exception as e:
         return None, f"❌ Colab Connection Error: {str(e)}"
