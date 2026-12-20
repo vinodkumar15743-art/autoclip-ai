@@ -3,4 +3,4 @@ imageio-ffmpeg
 google-genai
 gTTS
 Pillow
-
+requests
