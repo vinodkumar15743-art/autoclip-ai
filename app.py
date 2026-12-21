@@ -24,7 +24,6 @@ def get_dur(p):
     return 4.0
 
 def generate_veo_clip(client, visual_prompt, aspect, out_mp4):
-    """Google Veo API se asli moving MP4 clip banata hai (Asynchronous Polling ke saath)"""
     try:
         ar = "9:16" if "9:16" in aspect else "16:9"
         op = client.models.generate_videos(
@@ -32,7 +31,6 @@ def generate_veo_clip(client, visual_prompt, aspect, out_mp4):
             prompt=visual_prompt,
             config=types.GenerateVideosConfig(aspect_ratio=ar)
         )
-        # Jab tak video render na ho tab tak wait karein (max ~3 min)
         for _ in range(36):
             if op.done:
                 break
@@ -48,7 +46,6 @@ def generate_veo_clip(client, visual_prompt, aspect, out_mp4):
     return False
 
 def fetch_img(title, out_j):
-    """Free Fallback: Wikipedia se HD image lata hai"""
     hdr = {"User-Agent": "VinodPCStudio/8.0 (vinod@example.com)"}
     api = "https://" + "en.wikipedia.org/w/api.php"
     try:
@@ -67,7 +64,6 @@ def fetch_img(title, out_j):
     return False
 
 def make_ov(cap, brand, w, h, out_p):
-    """Branding aur Subtitles ka transparent overlay banata hai"""
     ov = Image.new("RGBA", (w, h), (0, 0, 0, 0))
     d = ImageDraw.Draw(ov)
     fb = ImageFont.load_default(size=26)
@@ -128,7 +124,6 @@ def worker(script, lang, fmt, sc_n, brand, engine_mode, key):
                 got_real_video = generate_veo_clip(client, sc.get("visual_prompt", script), fmt, veo_mp4)
 
             if got_real_video:
-                # Asli Veo video clip ko audio ki length ke hisab se loop/trim karke subtitle overlay lagana
                 vf = f"[0:v]scale={w}:{h}:force_original_aspect_ratio=increase,crop={w}:{h},fps=25[bg];[bg][1:v]overlay=0:0[v]"
                 subprocess.run([
                     FFMPEG_EXE, "-y", "-stream_loop", "-1", "-i", veo_mp4, "-i", ovp, "-i", aud,
@@ -202,3 +197,9 @@ with gr.Blocks(title="AutoClip-AI Studio") as demo:
     status_out = gr.Textbox(label="Live Status", value=state["msg"], interactive=False)
     vid_out = gr.Video(label="Final MP4 Output", value=state["vid"])
 
+    btn_gen.click(start_job, [script_in, lang_in, fmt_in, sc_in, brand_in, engine_in, key_in], [status_out, vid_out])
+    btn_chk.click(check_status, None, [status_out, vid_out])
+
+if __name__ == "__main__":
+    port = int(os.environ.get("PORT", 7860))
+    demo.launch(server_name="0.0.0.0", server_port=port)
