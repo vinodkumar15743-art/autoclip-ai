@@ -18,7 +18,6 @@ state = {
 }
 
 def keep_alive_loop():
-    """Phone lock hone par bhi Render server ko jagaye rakhta hai"""
     port = os.environ.get("PORT", "7860")
     while True:
         time.sleep(30)
@@ -211,3 +210,4 @@ with gr.Blocks(title="AutoClip-AI Studio") as demo:
     with gr.Row():
         btn_gen = gr.Button("🚀 Generate Video", variant="primary")
         btn_chk = gr.Button("🔄 Check / Load Ready Video")
+    status_out = gr.Textbox(label="Live Status", value=state["msg"], interactive=False)
