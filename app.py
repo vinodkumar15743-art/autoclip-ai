@@ -115,8 +115,9 @@ def worker(script, lang, fmt, sc_n, brand, engine_mode, key):
             f"wiki_topic (single English Wikipedia title like Motherboard, Central processing unit, Graphics processing unit)."
         )
         raw = client.models.generate_content(model="gemini-3.5-flash-lite", contents=sp).text.strip()
-        if "```" in raw:
-            raw = raw.split("```")[1].replace("json", "", 1).strip()
+        fence = chr(96) * 3
+        if fence in raw:
+            raw = raw.split(fence)[1].replace("json", "", 1).strip()
         scenes = json.loads(raw)
 
         w, h = (720, 1280) if "9:16" in fmt else (1280, 720)
