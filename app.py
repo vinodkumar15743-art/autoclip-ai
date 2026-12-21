@@ -8,12 +8,29 @@ from google.genai import types
 
 FFMPEG_EXE = imageio_ffmpeg.get_ffmpeg_exe()
 GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "")
+RENDER_URL = os.environ.get("RENDER_EXTERNAL_URL", "")
 LAST_VIDEO = "/tmp/latest_master.mp4"
+
 state = {
     "run": False,
     "msg": "ℹ️ Ready! Topic dalein aur Generate dabayein.",
     "vid": LAST_VIDEO if os.path.exists(LAST_VIDEO) else None
 }
+
+def keep_alive_loop():
+    """Phone lock hone par bhi Render server ko jagaye rakhta hai"""
+    port = os.environ.get("PORT", "7860")
+    while True:
+        time.sleep(30)
+        if state["run"]:
+            try:
+                if RENDER_URL:
+                    requests.get(RENDER_URL, timeout=5)
+                requests.get(f"http://127.0.0.1:{port}", timeout=5)
+            except:
+                pass
+
+threading.Thread(target=keep_alive_loop, daemon=True).start()
 
 def get_dur(p):
     r = subprocess.run([FFMPEG_EXE, "-i", p], stderr=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
@@ -46,7 +63,7 @@ def generate_veo_clip(client, visual_prompt, aspect, out_mp4):
     return False
 
 def fetch_img(title, out_j):
-    hdr = {"User-Agent": "VinodPCStudio/8.0 (vinod@example.com)"}
+    hdr = {"User-Agent": "VinodPCStudio/9.0 (vinod@example.com)"}
     api = "https://" + "en.wikipedia.org/w/api.php"
     try:
         for prm in [
@@ -98,7 +115,7 @@ def worker(script, lang, fmt, sc_n, brand, engine_mode, key):
             f"visual_prompt (detailed cinematic English video prompt for AI video generator, e.g. 'Close up cinematic shot of installing Ryzen CPU onto motherboard in RGB gaming PC studio lighting'), "
             f"wiki_topic (single English Wikipedia title like Motherboard, Central processing unit, Graphics processing unit)."
         )
-        raw = client.models.generate_content(model="gemini-2.5-flash", contents=sp).text.strip()
+        raw = client.models.generate_content(model="gemini-3.5-flash-lite", contents=sp).text.strip()
         if "```" in raw:
             raw = raw.split("```")[1].replace("json", "", 1).strip()
         scenes = json.loads(raw)
@@ -168,7 +185,7 @@ def start_job(script, lang, fmt, sc_n, brand, engine_mode, user_key):
     if not (script or "").strip():
         return "❌ Kripya pehle Topic ya Prompt likhein!", None
     state["run"] = True
-    state["msg"] = "🚀 Video generation shuru ho gaya hai..."
+    state["msg"] = "🚀 Video generation shuru ho gaya hai (Phone lock kar sakte hain)..."
     threading.Thread(target=worker, args=(script, lang, fmt, sc_n, brand, engine_mode, k), daemon=True).start()
     return state["msg"], state["vid"]
 
@@ -194,12 +211,3 @@ with gr.Blocks(title="AutoClip-AI Studio") as demo:
     with gr.Row():
         btn_gen = gr.Button("🚀 Generate Video", variant="primary")
         btn_chk = gr.Button("🔄 Check / Load Ready Video")
-    status_out = gr.Textbox(label="Live Status", value=state["msg"], interactive=False)
-    vid_out = gr.Video(label="Final MP4 Output", value=state["vid"])
-
-    btn_gen.click(start_job, [script_in, lang_in, fmt_in, sc_in, brand_in, engine_in, key_in], [status_out, vid_out])
-    btn_chk.click(check_status, None, [status_out, vid_out])
-
-if __name__ == "__main__":
-    port = int(os.environ.get("PORT", 7860))
-    demo.launch(server_name="0.0.0.0", server_port=port)
