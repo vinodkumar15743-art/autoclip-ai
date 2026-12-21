@@ -4,10 +4,10 @@ from gtts import gTTS
 import gradio as gr
 import imageio_ffmpeg
 from google import genai
-from google.genai import types
 
 FFMPEG_EXE = imageio_ffmpeg.get_ffmpeg_exe()
 GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "")
+PIXABAY_API_KEY = os.environ.get("PIXABAY_API_KEY", "")
 RENDER_URL = os.environ.get("RENDER_EXTERNAL_URL", "")
 LAST_VIDEO = "/tmp/latest_master.mp4"
 state = {"run": False, "msg": "ℹ️ Ready! Topic dalein aur Generate dabayein.", "vid": LAST_VIDEO if os.path.exists(LAST_VIDEO) else None}
@@ -34,26 +34,26 @@ def get_dur(p):
             return float(h)*3600 + float(m)*60 + float(s)
     return 4.0
 
-def generate_veo_clip(client, visual_prompt, aspect, out_mp4):
+def fetch_pixabay_video(query, pixa_key, out_mp4):
+    if not pixa_key:
+        return False
     try:
-        ar = "9:16" if "9:16" in aspect else "16:9"
-        op = client.models.generate_videos(model="veo-3.1-fast-generate-preview", prompt=visual_prompt, config=types.GenerateVideosConfig(aspect_ratio=ar))
-        for _ in range(36):
-            if op.done:
-                break
-            time.sleep(5)
-            op = client.operations.get(op)
-        if op.done and op.response and op.response.generated_videos:
-            vid_file = op.response.generated_videos[0].video
-            client.files.download(file=vid_file)
-            vid_file.save(out_mp4)
-            return True
+        url = "https://" + "https://pixabay.com"
+        r = requests.get(url, params={"key": pixa_key, "q": query, "per_page": 5}, timeout=12).json()
+        for hit in r.get("hits", []):
+            vids = hit.get("videos", {})
+            v_url = vids.get("medium", {}).get("url") or vids.get("small", {}).get("url")
+            if v_url:
+                data = requests.get(v_url, timeout=20).content
+                if len(data) > 50000:
+                    open(out_mp4, "wb").write(data)
+                    return True
     except Exception as e:
-        print("Veo Error:", e)
+        print("Pixabay Error:", e)
     return False
 
 def fetch_img(title, out_j):
-    hdr = {"User-Agent": "VinodPCStudio/9.0 (vinod@example.com)"}
+    hdr = {"User-Agent": "VinodPCStudio/11.0 (vinod@example.com)"}
     api = "https://" + "en.wikipedia.org/w/api.php"
     try:
         for prm in [{"action": "query", "titles": title, "prop": "pageimages", "pithumbsize": "1280", "format": "json"},
@@ -86,15 +86,15 @@ def make_ov(cap, brand, w, h, out_p):
         yt += 46
     ov.save(out_p)
 
-def worker(script, lang, fmt, sc_n, brand, engine_mode, key):
+def worker(script, lang, fmt, sc_n, brand, engine_mode, g_key, p_key):
     wdir = f"/tmp/yt_{str(uuid.uuid4())[:6]}"
     os.makedirs(wdir, exist_ok=True)
     try:
-        state["msg"] = "⏳ 5% - Gemini AI scenes aur prompts bana raha hai..."
-        client = genai.Client(api_key=key)
+        state["msg"] = "⏳ 5% - Gemini AI scenes aur video keywords bana raha hai..."
+        client = genai.Client(api_key=g_key)
         lstr = "Hindi (Devanagari script)" if "Hindi" in lang else "English"
         n = int(sc_n)
-        sp = f"Break this topic into {n} video scenes: '{script}'. Return ONLY a JSON array of {n} objects with keys: narration (12-16 words in {lstr}), caption (5-8 English words for subtitle), visual_prompt (detailed cinematic English video prompt for AI video generator), wiki_topic (single English Wikipedia title like Motherboard, Central processing unit, Graphics processing unit)."
+        sp = f"Break this topic into {n} video scenes: '{script}'. Return ONLY a JSON array of {n} objects with keys: narration (12-16 words in {lstr}), caption (5-8 English words for subtitle), search_query (1-2 simple English words for stock video search like 'computer', 'gaming', 'technology', 'circuit', 'laptop'), wiki_topic (single English Wikipedia title)."
         raw = client.models.generate_content(model="gemini-3.5-flash-lite", contents=sp).text.strip()
         fence = chr(96) * 3
         if fence in raw:
@@ -102,23 +102,22 @@ def worker(script, lang, fmt, sc_n, brand, engine_mode, key):
         scenes = json.loads(raw)
         w, h = (720, 1280) if "9:16" in fmt else (1280, 720)
         clips = []
-        use_veo = "Veo" in engine_mode
         for i, sc in enumerate(scenes):
             pct = int(12 + i * (78 / n))
             aud = f"{wdir}/a_{i}.mp3"
             gTTS(text=sc["narration"], lang="hi" if "Hindi" in lang else "en").save(aud)
             dur = get_dur(aud) + 0.3
-            ovp, sv, veo_mp4 = f"{wdir}/ov_{i}.png", f"{wdir}/s_{i}.mp4", f"{wdir}/veo_{i}.mp4"
+            ovp, sv, raw_mp4 = f"{wdir}/ov_{i}.png", f"{wdir}/s_{i}.mp4", f"{wdir}/raw_{i}.mp4"
             make_ov(sc.get("caption", ""), brand, w, h, ovp)
             got_real_video = False
-            if use_veo:
-                state["msg"] = f"⏳ {pct}% - Scene {i+1}/{n}: Google Veo se video clip ban rahi hai..."
-                got_real_video = generate_veo_clip(client, sc.get("visual_prompt", script), fmt, veo_mp4)
+            if "Pixabay" in engine_mode:
+                state["msg"] = f"⏳ {pct}% - Scene {i+1}/{n}: Real HD Video clip download ho rahi hai..."
+                got_real_video = fetch_pixabay_video(sc.get("search_query", "technology"), p_key, raw_mp4)
             if got_real_video:
                 vf = f"[0:v]scale={w}:{h}:force_original_aspect_ratio=increase,crop={w}:{h},fps=25[bg];[bg][1:v]overlay=0:0[v]"
-                subprocess.run([FFMPEG_EXE, "-y", "-stream_loop", "-1", "-i", veo_mp4, "-i", ovp, "-i", aud, "-filter_complex", vf, "-map", "[v]", "-map", "2:a", "-t", str(dur), "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "128k", "-shortest", sv], check=True)
+                subprocess.run([FFMPEG_EXE, "-y", "-stream_loop", "-1", "-i", raw_mp4, "-i", ovp, "-i", aud, "-filter_complex", vf, "-map", "[v]", "-map", "2:a", "-t", str(dur), "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "128k", "-shortest", sv], check=True)
             else:
-                state["msg"] = f"⏳ {pct}% - Scene {i+1}/{n}: HD Motion scene render ho raha hai..."
+                state["msg"] = f"⏳ {pct}% - Scene {i+1}/{n}: HD Photo Motion render ho raha hai..."
                 rj, hdj = f"{wdir}/r_{i}.jpg", f"{wdir}/h_{i}.jpg"
                 if fetch_img(sc.get("wiki_topic", "Motherboard"), rj):
                     ImageEnhance.Contrast(Image.open(rj).convert("RGB").resize((w, h))).enhance(1.15).save(hdj)
@@ -127,50 +126,55 @@ def worker(script, lang, fmt, sc_n, brand, engine_mode, key):
                 vf = f"[0:v]zoompan=z='min(zoom+0.0012,1.12)':d={int(dur*25)}:x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':s={w}x{h}:fps=25[bg];[bg][1:v]overlay=0:0[v]"
                 subprocess.run([FFMPEG_EXE, "-y", "-loop", "1", "-i", hdj, "-i", ovp, "-i", aud, "-filter_complex", vf, "-map", "[v]", "-map", "2:a", "-t", str(dur), "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "128k", "-shortest", sv], check=True)
             clips.append(sv)
-        state["msg"] = "⏳ 94% - Sabhi scenes ko jodkar Final MP4 Export ho rahi hai..."
+        state["msg"] = "⏳ 94% - Sabhi real video scenes jodkar Final MP4 ban rahi hai..."
         lf = f"{wdir}/list.txt"
         open(lf, "w").writelines([f"file '{c}'\n" for c in clips])
         subprocess.run([FFMPEG_EXE, "-y", "-f", "concat", "-safe", "0", "-i", lf, "-c", "copy", LAST_VIDEO], check=True)
         state["vid"] = LAST_VIDEO
-        state["msg"] = "✅ Video taiyar hai! Niche se download karein."
+        state["msg"] = "✅ Real Video taiyar hai! Niche se download karein."
     except Exception as e:
         state["msg"] = f"❌ Error: {str(e)}"
     finally:
         state["run"] = False
 
-def start_job(script, lang, fmt, sc_n, brand, engine_mode, user_key):
+def start_job(script, lang, fmt, sc_n, brand, engine_mode, u_gkey, u_pkey):
     if state["run"]:
         return state["msg"], state["vid"]
-    k = (user_key or "").strip() or GEMINI_API_KEY
-    if not k:
+    gk = (u_gkey or "").strip() or GEMINI_API_KEY
+    pk = (u_pkey or "").strip() or PIXABAY_API_KEY
+    if not gk:
         return "❌ Gemini API Key missing hai!", None
+    if "Pixabay" in engine_mode and not pk:
+        return "❌ Real Video ke liye Pixabay API Key dalein!", None
     if not (script or "").strip():
         return "❌ Kripya pehle Topic ya Prompt likhein!", None
     state["run"] = True
-    state["msg"] = "🚀 Video generation shuru ho gaya hai (Phone lock kar sakte hain)..."
-    threading.Thread(target=worker, args=(script, lang, fmt, sc_n, brand, engine_mode, k), daemon=True).start()
+    state["msg"] = "🚀 Real Video generation shuru ho gaya hai..."
+    threading.Thread(target=worker, args=(script, lang, fmt, sc_n, brand, engine_mode, gk, pk), daemon=True).start()
     return state["msg"], state["vid"]
 
 def check_status():
     return state["msg"], state["vid"]
 
 with gr.Blocks(title="AutoClip-AI Studio") as demo:
-    gr.Markdown("## 🎬 AutoClip-AI Video Studio (Pro Edition)")
+    gr.Markdown("## 🎬 AutoClip-AI Video Studio (Real Video Edition)")
     script_in = gr.Textbox(label="Topic / Prompt", placeholder="Jaise: Gaming PC Assembly step by step...", lines=3)
     with gr.Row():
-        engine_in = gr.Dropdown(choices=["Real AI Video (Google Veo 3.1 + Auto Fallback)", "Fast Free Mode (Wikipedia HD Motion)"], value="Real AI Video (Google Veo 3.1 + Auto Fallback)", label="Video Engine")
+        engine_in = gr.Dropdown(choices=["Real HD Videos (Free Pixabay API)", "Photo Motion Only (No Key Needed)"], value="Real HD Videos (Free Pixabay API)", label="Video Engine")
         sc_in = gr.Slider(minimum=3, maximum=10, value=5, step=1, label="Scenes (5-10)")
     with gr.Row():
         lang_in = gr.Dropdown(choices=["Hindi", "English"], value="Hindi", label="AI Voice Language")
         fmt_in = gr.Dropdown(choices=["16:9 (YouTube Video)", "9:16 (YouTube Shorts)"], value="16:9 (YouTube Video)", label="Format")
         brand_in = gr.Textbox(label="Channel Watermark", value="VINOD PC SOLUTIONS")
-    key_in = gr.Textbox(label="Gemini API Key (Optional agar Render me set hai)", type="password")
+    with gr.Row():
+        gkey_in = gr.Textbox(label="Gemini API Key (Optional)", type="password")
+        pkey_in = gr.Textbox(label="Free Pixabay API Key", type="password")
     with gr.Row():
         btn_gen = gr.Button("🚀 Generate Video", variant="primary")
         btn_chk = gr.Button("🔄 Check / Load Ready Video")
     status_out = gr.Textbox(label="Live Status", value=state["msg"], interactive=False)
     vid_out = gr.Video(label="Final MP4 Output", value=state["vid"])
-    btn_gen.click(start_job, [script_in, lang_in, fmt_in, sc_in, brand_in, engine_in, key_in], [status_out, vid_out])
+    btn_gen.click(start_job, [script_in, lang_in, fmt_in, sc_in, brand_in, engine_in, gkey_in, pkey_in], [status_out, vid_out])
     btn_chk.click(check_status, None, [status_out, vid_out])
 
 demo.launch(server_name="0.0.0.0", server_port=int(os.environ.get("PORT", 7860)))
