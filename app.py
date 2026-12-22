@@ -6,11 +6,11 @@ import imageio_ffmpeg
 from google import genai
 
 FFMPEG_EXE = imageio_ffmpeg.get_ffmpeg_exe()
-GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "")
-PIXABAY_API_KEY = os.environ.get("PIXABAY_API_KEY", "") or "59305070-5040567f721cf9534e7d5b257"
+ENV_GEMINI_KEY = os.environ.get("GEMINI_API_KEY", "").strip()
+ENV_PIXABAY_KEY = (os.environ.get("PIXABAY_API_KEY", "") or "59305070-5040567f721cf9534e7d5b257").strip()
 RENDER_URL = os.environ.get("RENDER_EXTERNAL_URL", "")
 LAST_VIDEO = "/tmp/latest_master.mp4"
-state = {"run": False, "msg": "ℹ️ Ready! Bas Topic likhein aur Generate Video dabayein.", "vid": LAST_VIDEO if os.path.exists(LAST_VIDEO) else None}
+state = {"run": False, "msg": "ℹ️ Ready! Topic likhein aur Generate Video dabayein.", "vid": LAST_VIDEO if os.path.exists(LAST_VIDEO) else None}
 
 def keep_alive_loop():
     port = os.environ.get("PORT", "7860")
@@ -65,7 +65,7 @@ def fetch_pixabay_video(query, pixa_key, out_mp4):
     return False
 
 def fetch_img(title, out_j):
-    hdr = {"User-Agent": "VinodPCStudio/13.0 (vinod@example.com)"}
+    hdr = {"User-Agent": "VinodPCStudio/14.0 (vinod@example.com)"}
     api = "https://" + "en.wikipedia.org/w/api.php"
     try:
         for prm in [{"action": "query", "titles": title, "prop": "pageimages", "pithumbsize": "1280", "format": "json"},
@@ -98,12 +98,12 @@ def make_ov(cap, brand, w, h, out_p):
         yt += 46
     ov.save(out_p)
 
-def worker(script, lang, fmt, sc_n, brand, engine_mode):
+def worker(script, lang, fmt, sc_n, brand, engine_mode, g_key, p_key):
     wdir = f"/tmp/yt_{str(uuid.uuid4())[:6]}"
     os.makedirs(wdir, exist_ok=True)
     try:
         state["msg"] = "⏳ 5% - Gemini AI scenes aur video keywords bana raha hai..."
-        client = genai.Client(api_key=GEMINI_API_KEY)
+        client = genai.Client(api_key=g_key)
         lstr = "Hindi (Devanagari script)" if "Hindi" in lang else "English"
         n = int(sc_n)
         sp = f"Break this topic into {n} video scenes: '{script}'. Return ONLY a JSON array of {n} objects with keys: narration (12-16 words in {lstr}), caption (5-8 English words for subtitle), search_query (1-2 simple English words for stock video search like 'computer', 'gaming', 'technology', 'circuit', 'laptop'), wiki_topic (single English Wikipedia title)."
@@ -124,7 +124,7 @@ def worker(script, lang, fmt, sc_n, brand, engine_mode):
             got_real_video = False
             if "Pixabay" in engine_mode:
                 state["msg"] = f"⏳ {pct}% - Scene {i+1}/{n}: Real HD Video clip download ho rahi hai..."
-                got_real_video = fetch_pixabay_video(sc.get("search_query", "technology"), PIXABAY_API_KEY, raw_mp4)
+                got_real_video = fetch_pixabay_video(sc.get("search_query", "technology"), p_key, raw_mp4)
             if got_real_video:
                 vf = f"[0:v]scale={w}:{h}:force_original_aspect_ratio=increase,crop={w}:{h},fps=25[bg];[bg][1:v]overlay=0:0[v]"
                 subprocess.run([FFMPEG_EXE, "-y", "-stream_loop", "-1", "-i", raw_mp4, "-i", ovp, "-i", aud, "-filter_complex", vf, "-map", "[v]", "-map", "2:a", "-t", str(dur), "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "128k", "-shortest", sv], check=True)
@@ -149,37 +149,37 @@ def worker(script, lang, fmt, sc_n, brand, engine_mode):
     finally:
         state["run"] = False
 
-def start_job(script, lang, fmt, sc_n, brand, engine_mode):
+def start_job(script, lang, fmt, sc_n, brand, engine_mode, u_gkey, u_pkey):
     if state["run"]:
         return state["msg"], state["vid"]
-    if not GEMINI_API_KEY:
-        return "❌ Render Environment me GEMINI_API_KEY set karein!", None
+    gk = (u_gkey or "").strip() or ENV_GEMINI_KEY
+    pk = (u_pkey or "").strip() or ENV_PIXABAY_KEY
+    if not gk:
+        return "❌ Kripya niche box me Gemini API Key dalein!", None
     if not (script or "").strip():
         return "❌ Kripya pehle Topic ya Prompt likhein!", None
     state["run"] = True
     state["msg"] = "🚀 Real Video generation shuru ho gaya hai (Phone lock kar sakte hain)..."
-    threading.Thread(target=worker, args=(script, lang, fmt, sc_n, brand, engine_mode), daemon=True).start()
+    threading.Thread(target=worker, args=(script, lang, fmt, sc_n, brand, engine_mode, gk, pk), daemon=True).start()
     return state["msg"], state["vid"]
 
 def check_status():
     return state["msg"], state["vid"]
 
 with gr.Blocks(title="AutoClip-AI Studio") as demo:
-    gr.Markdown("## 🎬 AutoClip-AI Video Studio (Auto-Key Edition)")
+    gr.Markdown("## 🎬 AutoClip-AI Video Studio (Pro Real-Video)")
     script_in = gr.Textbox(label="Topic / Prompt", placeholder="Jaise: Gaming PC Assembly step by step...", lines=3)
     with gr.Row():
-        engine_in = gr.Dropdown(choices=["Real HD Videos (Free Pixabay API)", "Photo Motion Only"], value="Real HD Videos (Free Pixabay API)", label="Video Engine")
+        engine_in = gr.Dropdown(choices=["Real HD Videos (Pixabay Auto)", "Photo Motion Only"], value="Real HD Videos (Pixabay Auto)", label="Video Engine")
         sc_in = gr.Slider(minimum=3, maximum=10, value=5, step=1, label="Scenes (5-10)")
     with gr.Row():
         lang_in = gr.Dropdown(choices=["Hindi", "English"], value="Hindi", label="AI Voice Language")
         fmt_in = gr.Dropdown(choices=["16:9 (YouTube Video)", "9:16 (YouTube Shorts)"], value="16:9 (YouTube Video)", label="Format")
         brand_in = gr.Textbox(label="Channel Watermark", value="VINOD PC SOLUTIONS")
     with gr.Row():
+        gkey_in = gr.Textbox(label="Gemini API Key", value=ENV_GEMINI_KEY, placeholder="Apni Gemini Key yahan paste karein", type="password")
+        pkey_in = gr.Textbox(label="Pixabay API Key (Auto-Saved)", value=ENV_PIXABAY_KEY, type="password")
+    with gr.Row():
         btn_gen = gr.Button("🚀 Generate Video", variant="primary")
         btn_chk = gr.Button("🔄 Check / Load Ready Video")
     status_out = gr.Textbox(label="Live Status", value=state["msg"], interactive=False)
-    vid_out = gr.Video(label="Final MP4 Output", value=state["vid"])
-    btn_gen.click(start_job, [script_in, lang_in, fmt_in, sc_in, brand_in, engine_in], [status_out, vid_out])
-    btn_chk.click(check_status, None, [status_out, vid_out])
-
-demo.launch(server_name="0.0.0.0", server_port=int(os.environ.get("PORT", 7860)))
