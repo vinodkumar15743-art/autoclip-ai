@@ -7,10 +7,10 @@ from google import genai
 
 FFMPEG_EXE = imageio_ffmpeg.get_ffmpeg_exe()
 GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "")
-PIXABAY_API_KEY = os.environ.get("PIXABAY_API_KEY", "")
+PIXABAY_API_KEY = os.environ.get("PIXABAY_API_KEY", "") or "59305070-5040567f721cf9534e7d5b257"
 RENDER_URL = os.environ.get("RENDER_EXTERNAL_URL", "")
 LAST_VIDEO = "/tmp/latest_master.mp4"
-state = {"run": False, "msg": "ℹ️ Ready! Topic dalein aur Generate dabayein.", "vid": LAST_VIDEO if os.path.exists(LAST_VIDEO) else None}
+state = {"run": False, "msg": "ℹ️ Ready! Bas Topic likhein aur Generate Video dabayein.", "vid": LAST_VIDEO if os.path.exists(LAST_VIDEO) else None}
 
 def keep_alive_loop():
     port = os.environ.get("PORT", "7860")
@@ -34,12 +34,24 @@ def get_dur(p):
             return float(h)*3600 + float(m)*60 + float(s)
     return 4.0
 
+def ask_gemini_safe(client, prompt):
+    models = ["gemini-3.5-flash-lite", "gemini-2.5-flash", "gemini-3.5-flash"]
+    last_err = None
+    for m in models:
+        for _ in range(2):
+            try:
+                return client.models.generate_content(model=m, contents=prompt).text.strip()
+            except Exception as e:
+                last_err = e
+                time.sleep(2)
+    raise last_err
+
 def fetch_pixabay_video(query, pixa_key, out_mp4):
     if not pixa_key:
         return False
     try:
-        url = "https://" + "https://pixabay.com"
-        r = requests.get(url, params={"key": pixa_key, "q": query, "per_page": 5}, timeout=12).json()
+        api_url = "https://" + "https://pixabay.com"
+        r = requests.get(api_url, params={"key": pixa_key, "q": query, "per_page": 5}, timeout=12).json()
         for hit in r.get("hits", []):
             vids = hit.get("videos", {})
             v_url = vids.get("medium", {}).get("url") or vids.get("small", {}).get("url")
@@ -53,7 +65,7 @@ def fetch_pixabay_video(query, pixa_key, out_mp4):
     return False
 
 def fetch_img(title, out_j):
-    hdr = {"User-Agent": "VinodPCStudio/11.0 (vinod@example.com)"}
+    hdr = {"User-Agent": "VinodPCStudio/13.0 (vinod@example.com)"}
     api = "https://" + "en.wikipedia.org/w/api.php"
     try:
         for prm in [{"action": "query", "titles": title, "prop": "pageimages", "pithumbsize": "1280", "format": "json"},
@@ -86,16 +98,16 @@ def make_ov(cap, brand, w, h, out_p):
         yt += 46
     ov.save(out_p)
 
-def worker(script, lang, fmt, sc_n, brand, engine_mode, g_key, p_key):
+def worker(script, lang, fmt, sc_n, brand, engine_mode):
     wdir = f"/tmp/yt_{str(uuid.uuid4())[:6]}"
     os.makedirs(wdir, exist_ok=True)
     try:
         state["msg"] = "⏳ 5% - Gemini AI scenes aur video keywords bana raha hai..."
-        client = genai.Client(api_key=g_key)
+        client = genai.Client(api_key=GEMINI_API_KEY)
         lstr = "Hindi (Devanagari script)" if "Hindi" in lang else "English"
         n = int(sc_n)
         sp = f"Break this topic into {n} video scenes: '{script}'. Return ONLY a JSON array of {n} objects with keys: narration (12-16 words in {lstr}), caption (5-8 English words for subtitle), search_query (1-2 simple English words for stock video search like 'computer', 'gaming', 'technology', 'circuit', 'laptop'), wiki_topic (single English Wikipedia title)."
-        raw = client.models.generate_content(model="gemini-3.5-flash-lite", contents=sp).text.strip()
+        raw = ask_gemini_safe(client, sp)
         fence = chr(96) * 3
         if fence in raw:
             raw = raw.split(fence)[1].replace("json", "", 1).strip()
@@ -112,7 +124,7 @@ def worker(script, lang, fmt, sc_n, brand, engine_mode, g_key, p_key):
             got_real_video = False
             if "Pixabay" in engine_mode:
                 state["msg"] = f"⏳ {pct}% - Scene {i+1}/{n}: Real HD Video clip download ho rahi hai..."
-                got_real_video = fetch_pixabay_video(sc.get("search_query", "technology"), p_key, raw_mp4)
+                got_real_video = fetch_pixabay_video(sc.get("search_query", "technology"), PIXABAY_API_KEY, raw_mp4)
             if got_real_video:
                 vf = f"[0:v]scale={w}:{h}:force_original_aspect_ratio=increase,crop={w}:{h},fps=25[bg];[bg][1:v]overlay=0:0[v]"
                 subprocess.run([FFMPEG_EXE, "-y", "-stream_loop", "-1", "-i", raw_mp4, "-i", ovp, "-i", aud, "-filter_complex", vf, "-map", "[v]", "-map", "2:a", "-t", str(dur), "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "128k", "-shortest", sv], check=True)
@@ -137,44 +149,37 @@ def worker(script, lang, fmt, sc_n, brand, engine_mode, g_key, p_key):
     finally:
         state["run"] = False
 
-def start_job(script, lang, fmt, sc_n, brand, engine_mode, u_gkey, u_pkey):
+def start_job(script, lang, fmt, sc_n, brand, engine_mode):
     if state["run"]:
         return state["msg"], state["vid"]
-    gk = (u_gkey or "").strip() or GEMINI_API_KEY
-    pk = (u_pkey or "").strip() or PIXABAY_API_KEY
-    if not gk:
-        return "❌ Gemini API Key missing hai!", None
-    if "Pixabay" in engine_mode and not pk:
-        return "❌ Real Video ke liye Pixabay API Key dalein!", None
+    if not GEMINI_API_KEY:
+        return "❌ Render Environment me GEMINI_API_KEY set karein!", None
     if not (script or "").strip():
         return "❌ Kripya pehle Topic ya Prompt likhein!", None
     state["run"] = True
-    state["msg"] = "🚀 Real Video generation shuru ho gaya hai..."
-    threading.Thread(target=worker, args=(script, lang, fmt, sc_n, brand, engine_mode, gk, pk), daemon=True).start()
+    state["msg"] = "🚀 Real Video generation shuru ho gaya hai (Phone lock kar sakte hain)..."
+    threading.Thread(target=worker, args=(script, lang, fmt, sc_n, brand, engine_mode), daemon=True).start()
     return state["msg"], state["vid"]
 
 def check_status():
     return state["msg"], state["vid"]
 
 with gr.Blocks(title="AutoClip-AI Studio") as demo:
-    gr.Markdown("## 🎬 AutoClip-AI Video Studio (Real Video Edition)")
+    gr.Markdown("## 🎬 AutoClip-AI Video Studio (Auto-Key Edition)")
     script_in = gr.Textbox(label="Topic / Prompt", placeholder="Jaise: Gaming PC Assembly step by step...", lines=3)
     with gr.Row():
-        engine_in = gr.Dropdown(choices=["Real HD Videos (Free Pixabay API)", "Photo Motion Only (No Key Needed)"], value="Real HD Videos (Free Pixabay API)", label="Video Engine")
+        engine_in = gr.Dropdown(choices=["Real HD Videos (Free Pixabay API)", "Photo Motion Only"], value="Real HD Videos (Free Pixabay API)", label="Video Engine")
         sc_in = gr.Slider(minimum=3, maximum=10, value=5, step=1, label="Scenes (5-10)")
     with gr.Row():
         lang_in = gr.Dropdown(choices=["Hindi", "English"], value="Hindi", label="AI Voice Language")
         fmt_in = gr.Dropdown(choices=["16:9 (YouTube Video)", "9:16 (YouTube Shorts)"], value="16:9 (YouTube Video)", label="Format")
         brand_in = gr.Textbox(label="Channel Watermark", value="VINOD PC SOLUTIONS")
     with gr.Row():
-        gkey_in = gr.Textbox(label="Gemini API Key (Optional)", type="password")
-        pkey_in = gr.Textbox(label="Free Pixabay API Key", type="password")
-    with gr.Row():
         btn_gen = gr.Button("🚀 Generate Video", variant="primary")
         btn_chk = gr.Button("🔄 Check / Load Ready Video")
     status_out = gr.Textbox(label="Live Status", value=state["msg"], interactive=False)
     vid_out = gr.Video(label="Final MP4 Output", value=state["vid"])
-    btn_gen.click(start_job, [script_in, lang_in, fmt_in, sc_in, brand_in, engine_in, gkey_in, pkey_in], [status_out, vid_out])
+    btn_gen.click(start_job, [script_in, lang_in, fmt_in, sc_in, brand_in, engine_in], [status_out, vid_out])
     btn_chk.click(check_status, None, [status_out, vid_out])
 
 demo.launch(server_name="0.0.0.0", server_port=int(os.environ.get("PORT", 7860)))
