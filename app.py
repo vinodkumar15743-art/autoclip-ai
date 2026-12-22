@@ -18,11 +18,9 @@ def keep_alive_loop():
         time.sleep(30)
         if state["run"]:
             try:
-                if RENDER_URL:
-                    requests.get(RENDER_URL, timeout=5)
+                if RENDER_URL: requests.get(RENDER_URL, timeout=5)
                 requests.get(f"http://127.0.0.1:{port}", timeout=5)
-            except:
-                pass
+            except: pass
 
 threading.Thread(target=keep_alive_loop, daemon=True).start()
 
@@ -35,23 +33,19 @@ def get_dur(p):
     return 4.0
 
 def ask_gemini_safe(client, prompt):
-    models = ["gemini-3.5-flash-lite", "gemini-2.5-flash", "gemini-3.5-flash"]
     last_err = None
-    for m in models:
+    for m in ["gemini-3.5-flash-lite", "gemini-2.5-flash", "gemini-3.5-flash"]:
         for _ in range(2):
-            try:
-                return client.models.generate_content(model=m, contents=prompt).text.strip()
+            try: return client.models.generate_content(model=m, contents=prompt).text.strip()
             except Exception as e:
                 last_err = e
                 time.sleep(2)
     raise last_err
 
 def fetch_pixabay_video(query, pixa_key, out_mp4):
-    if not pixa_key:
-        return False
+    if not pixa_key: return False
     try:
-        api_url = "https://" + "https://pixabay.com"
-        r = requests.get(api_url, params={"key": pixa_key, "q": query, "per_page": 5}, timeout=12).json()
+        r = requests.get("https://pixabay.com" + "/api/videos/", params={"key": pixa_key, "q": query, "per_page": 5}, timeout=12).json()
         for hit in r.get("hits", []):
             vids = hit.get("videos", {})
             v_url = vids.get("medium", {}).get("url") or vids.get("small", {}).get("url")
@@ -60,13 +54,12 @@ def fetch_pixabay_video(query, pixa_key, out_mp4):
                 if len(data) > 50000:
                     open(out_mp4, "wb").write(data)
                     return True
-    except Exception as e:
-        print("Pixabay Error:", e)
+    except Exception as e: print("Pixabay Error:", e)
     return False
 
 def fetch_img(title, out_j):
-    hdr = {"User-Agent": "VinodPCStudio/14.0 (vinod@example.com)"}
-    api = "https://" + "en.wikipedia.org/w/api.php"
+    hdr = {"User-Agent": "VinodPCStudio/17.0 (vinod@example.com)"}
+    api = "https://wikipedia.org" + "/w/api.php"
     try:
         for prm in [{"action": "query", "titles": title, "prop": "pageimages", "pithumbsize": "1280", "format": "json"},
                     {"action": "query", "generator": "search", "gsrsearch": title, "gsrlimit": "3", "prop": "pageimages", "pithumbsize": "1280", "format": "json"}]:
@@ -76,8 +69,7 @@ def fetch_img(title, out_j):
                 if u:
                     open(out_j, "wb").write(requests.get(u, headers=hdr, timeout=12).content)
                     return True
-    except:
-        pass
+    except: pass
     return False
 
 def make_ov(cap, brand, w, h, out_p):
@@ -109,8 +101,7 @@ def worker(script, lang, fmt, sc_n, brand, engine_mode, g_key, p_key):
         sp = f"Break this topic into {n} video scenes: '{script}'. Return ONLY a JSON array of {n} objects with keys: narration (12-16 words in {lstr}), caption (5-8 English words for subtitle), search_query (1-2 simple English words for stock video search like 'computer', 'gaming', 'technology', 'circuit', 'laptop'), wiki_topic (single English Wikipedia title)."
         raw = ask_gemini_safe(client, sp)
         fence = chr(96) * 3
-        if fence in raw:
-            raw = raw.split(fence)[1].replace("json", "", 1).strip()
+        if fence in raw: raw = raw.split(fence)[1].replace("json", "", 1).strip()
         scenes = json.loads(raw)
         w, h = (720, 1280) if "9:16" in fmt else (1280, 720)
         clips = []
@@ -144,27 +135,21 @@ def worker(script, lang, fmt, sc_n, brand, engine_mode, g_key, p_key):
         subprocess.run([FFMPEG_EXE, "-y", "-f", "concat", "-safe", "0", "-i", lf, "-c", "copy", LAST_VIDEO], check=True)
         state["vid"] = LAST_VIDEO
         state["msg"] = "✅ Real Video taiyar hai! Niche se download karein."
-    except Exception as e:
-        state["msg"] = f"❌ Error: {str(e)}"
-    finally:
-        state["run"] = False
+    except Exception as e: state["msg"] = f"❌ Error: {str(e)}"
+    finally: state["run"] = False
 
 def start_job(script, lang, fmt, sc_n, brand, engine_mode, u_gkey, u_pkey):
-    if state["run"]:
-        return state["msg"], state["vid"]
+    if state["run"]: return state["msg"], state["vid"]
     gk = (u_gkey or "").strip() or ENV_GEMINI_KEY
     pk = (u_pkey or "").strip() or ENV_PIXABAY_KEY
-    if not gk:
-        return "❌ Kripya niche box me Gemini API Key dalein!", None
-    if not (script or "").strip():
-        return "❌ Kripya pehle Topic ya Prompt likhein!", None
+    if not gk: return "❌ Kripya niche box me Gemini API Key dalein!", None
+    if not (script or "").strip(): return "❌ Kripya pehle Topic ya Prompt likhein!", None
     state["run"] = True
-    state["msg"] = "🚀 Real Video generation shuru ho gaya hai (Phone lock kar sakte hain)..."
+    state["msg"] = "🚀 Real Video generation shuru ho gaya hai..."
     threading.Thread(target=worker, args=(script, lang, fmt, sc_n, brand, engine_mode, gk, pk), daemon=True).start()
     return state["msg"], state["vid"]
 
-def check_status():
-    return state["msg"], state["vid"]
+def check_status(): return state["msg"], state["vid"]
 
 with gr.Blocks(title="AutoClip-AI Studio") as demo:
     gr.Markdown("## 🎬 AutoClip-AI Video Studio (Pro Real-Video)")
@@ -183,3 +168,5 @@ with gr.Blocks(title="AutoClip-AI Studio") as demo:
         btn_gen = gr.Button("🚀 Generate Video", variant="primary")
         btn_chk = gr.Button("🔄 Check / Load Ready Video")
     status_out = gr.Textbox(label="Live Status", value=state["msg"], interactive=False)
+    vid_out = gr.Video(label="Final MP4 Output", value=state["vid"])
+    btn_gen.click(start_job, [script_in, lang_in, fmt_in, sc_in, brand_in, engine_in, gkey_in, pkey_in], [status_out, vid_out])
